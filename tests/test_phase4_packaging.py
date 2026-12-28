@@ -135,6 +135,15 @@ def test_dockerfile_and_workflows() -> None:
     assert push_step["with"]["platforms"] == "linux/amd64,linux/arm64"
     assert "ghcr.io/" in push_step["with"]["tags"]
 
+    dependabot = yaml.safe_load((REPO_ROOT / ".github" / "dependabot.yml").read_text("utf-8"))
+    assert dependabot["version"] == 2
+    ecosystems = {(u["package-ecosystem"], u["directory"]) for u in dependabot["updates"]}
+    assert {
+        ("github-actions", "/"),
+        ("pip", "/agy_agents"),
+        ("docker", "/agy_agents"),
+    }.issubset(ecosystems)
+
     docs_text = (ADDON_DIR / "DOCS.md").read_text(encoding="utf-8")
     readme_text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     for text in (docs_text, readme_text):
