@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import http.client
 import json
+import logging
 import uuid
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,8 @@ from app.runner import AgentRunner
 from app.security import build_untrusted_prompt, sanitize_webhook_payload, summarize_input
 from app.store import AgentStore, AppConfig
 
+logger = logging.getLogger("ha_agy_agents.ingress")
+
 SUPERVISOR_INGRESS_IP = "172.30.32.2"
 LOCAL_DEV_IPS = frozenset({"127.0.0.1", "::1", "testclient"})
 UI_DIR = Path(__file__).resolve().parent / "ui"
@@ -66,9 +69,10 @@ def _is_ingress_ip_allowed(client_host: str | None, config: AppConfig) -> bool:
         return True
     if not client_host:
         return False
+    normalized = client_host.removeprefix("::ffff:")
     if config.supervisor_token:
-        return client_host == SUPERVISOR_INGRESS_IP
-    return client_host in LOCAL_DEV_IPS
+        return normalized == SUPERVISOR_INGRESS_IP
+    return normalized in LOCAL_DEV_IPS
 
 
 def _proxy_ttyd_http_sync(
@@ -158,6 +162,12 @@ def create_ingress_app(
     async def enforce_ingress_source(request: Request, call_next: Any) -> Response:
         client_host = request.client.host if request.client else None
         if not _is_ingress_ip_allowed(client_host, config):
+            logger.warning(
+                "Rejected non-Ingress HTTP request (%s %s) from peer %s",
+                request.method,
+                request.url.path,
+                client_host,
+            )
             return JSONResponse(
                 status_code=403,
                 content={"detail": "Forbidden: Ingress port only accepts Supervisor proxy"},
@@ -399,6 +409,11 @@ def create_ingress_app(
     async def proxy_ttyd_ws(client_ws: WebSocket) -> None:
         client_host = client_ws.client.host if client_ws.client else None
         if not _is_ingress_ip_allowed(client_host, config):
+            logger.warning(
+                "Rejected non-Ingress WebSocket request (%s) from peer %s",
+                client_ws.url.path,
+                client_host,
+            )
             await client_ws.close(code=1008)
             return
 
