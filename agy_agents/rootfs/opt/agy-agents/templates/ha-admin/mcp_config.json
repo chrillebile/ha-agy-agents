@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "home_assistant": {
+      "serverUrl": "http://supervisor/core/api/mcp",
+      "headers": {
+        "Authorization": "Bearer ${SUPERVISOR_TOKEN}"
+      }
+    }
+  }
+}

@@ -1,0 +1,8 @@
+#!/command/with-contenv bashio
+# shellcheck shell=bash
+set -euo pipefail
+
+bashio::log.info "Starting ha-agy-agents hub (Ingress :8099, Trigger API :8120)..."
+export PYTHONPATH="/opt/agy-agents"
+cd /opt/agy-agents
+exec /opt/agy-venv/bin/python3 -m app.main

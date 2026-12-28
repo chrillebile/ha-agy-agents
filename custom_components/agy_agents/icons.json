@@ -1,0 +1,50 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "auth_connected": {
+        "default": "mdi:shield-check"
+      }
+    },
+    "sensor": {
+      "active_runs": {
+        "default": "mdi:progress-clock"
+      },
+      "agent_count": {
+        "default": "mdi:robot-outline"
+      },
+      "quota_remaining": {
+        "default": "mdi:gauge"
+      },
+      "last_status": {
+        "default": "mdi:list-status"
+      },
+      "last_severity": {
+        "default": "mdi:alert-octagon-outline"
+      },
+      "last_run": {
+        "default": "mdi:clock-outline"
+      }
+    },
+    "select": {
+      "active_agent": {
+        "default": "mdi:account-switch-outline"
+      }
+    },
+    "conversation": {
+      "active_agent_assistant": {
+        "default": "mdi:chat-processing-outline"
+      }
+    }
+  },
+  "services": {
+    "run": {
+      "service": "mdi:play-circle-outline"
+    },
+    "webhook": {
+      "service": "mdi:webhook"
+    },
+    "refresh_agents": {
+      "service": "mdi:refresh"
+    }
+  }
+}

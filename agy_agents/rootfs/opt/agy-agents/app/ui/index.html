@@ -1,0 +1,555 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Antigravity Agents</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 2L3 7v10l9 5 9-5V7l-9-5z" />
+              <path d="M12 12l9-5M12 12v10M12 12L3 7" />
+            </svg>
+          </div>
+          <div>
+            <h1>Antigravity Agents</h1>
+            <p class="subtitle">Isolated multi-agent runtime for Home Assistant</p>
+          </div>
+        </div>
+
+        <nav class="primary-nav" aria-label="Main navigation">
+          <button type="button" class="nav-btn is-active" data-view="dashboard">Agents</button>
+          <button type="button" class="nav-btn" data-view="editor" id="nav-editor-btn">Create Agent</button>
+          <button type="button" class="nav-btn" data-view="testbench">Test &amp; History</button>
+          <button type="button" class="nav-btn" data-view="system">System &amp; Auth</button>
+        </nav>
+
+        <div class="topbar-actions">
+          <label class="theme-picker" aria-label="Theme">
+            <span class="sr-only">Color theme</span>
+            <select id="theme-select">
+              <option value="auto">Auto</option>
+              <option value="dark">Dark</option>
+              <option value="light">Light</option>
+            </select>
+          </label>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-new-agent">+ New Agent</button>
+        </div>
+      </header>
+
+      <div id="toast-container" class="toast-container" role="status" aria-live="polite"></div>
+
+      <main class="main-content">
+        <!-- View 1: Agents Dashboard -->
+        <section id="view-dashboard" class="view is-active" aria-labelledby="heading-dashboard">
+          <div class="section-head">
+            <div>
+              <h2 id="heading-dashboard">Agents Dashboard</h2>
+              <p class="muted">Manage isolated Antigravity CLI agents, trust tiers, and webhook triggers.</p>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-dashboard">Refresh</button>
+          </div>
+
+          <div class="kpi-grid" id="dashboard-kpis">
+            <div class="kpi-card">
+              <span class="kpi-label">Total Agents</span>
+              <strong class="kpi-value" id="kpi-agents">0</strong>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Total Runs</span>
+              <strong class="kpi-value" id="kpi-runs">0</strong>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Dedup Saved</span>
+              <strong class="kpi-value" id="kpi-dedup">0</strong>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Antigravity Auth</span>
+              <strong class="kpi-value kpi-auth" id="kpi-auth">Checking…</strong>
+            </div>
+          </div>
+
+          <div class="agent-grid" id="agent-grid"></div>
+        </section>
+
+        <!-- View 2: Agent Editor (Create / Edit) -->
+        <section id="view-editor" class="view" aria-labelledby="heading-editor">
+          <div class="section-head">
+            <div>
+              <h2 id="heading-editor">Create Agent</h2>
+              <p class="muted" id="editor-subtitle">Configure an isolated agent workspace, prompt, tools, and notifications.</p>
+            </div>
+            <div class="row-actions">
+              <button type="button" class="btn btn-secondary" id="btn-editor-cancel">Cancel</button>
+              <button type="submit" form="agent-editor-form" class="btn btn-primary" id="btn-editor-save">Save Agent</button>
+            </div>
+          </div>
+
+          <div id="template-picker-wrap" class="panel template-bar">
+            <label for="template-select" class="field-label">Start from Template</label>
+            <div class="template-row">
+              <select id="template-select"></select>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-apply-template">Apply Template</button>
+            </div>
+          </div>
+
+          <div class="subtab-bar" role="tablist" aria-label="Editor sections">
+            <button type="button" class="subtab is-active" role="tab" aria-selected="true" data-etab="general">General</button>
+            <button type="button" class="subtab" role="tab" aria-selected="false" data-etab="prompt">Prompt (GEMINI.md)</button>
+            <button type="button" class="subtab" role="tab" aria-selected="false" data-etab="tools">Tools, Permissions &amp; Schema</button>
+            <button type="button" class="subtab" role="tab" aria-selected="false" data-etab="secrets">Secrets</button>
+            <button type="button" class="subtab" role="tab" aria-selected="false" data-etab="triggers">Trigger &amp; Notifications</button>
+          </div>
+
+          <form id="agent-editor-form" novalidate>
+            <!-- Tab: General -->
+            <div class="editor-panel is-active" data-epanel="general">
+              <div class="panel form-grid">
+                <div class="field">
+                  <label for="f-id">Agent ID (slug)</label>
+                  <input id="f-id" name="id" type="text" required pattern="[a-z0-9][a-z0-9_\-]{0,62}" placeholder="e.g. unifi-sec-iot" autocomplete="off" />
+                  <small class="hint">Lowercase letters, digits, <code>-</code>, and <code>_</code> only.</small>
+                </div>
+                <div class="field">
+                  <label for="f-name">Display Name</label>
+                  <input id="f-name" name="name" type="text" required maxlength="120" placeholder="Security Analyst" />
+                </div>
+                <div class="field span-2">
+                  <label for="f-description">Description</label>
+                  <textarea id="f-description" rows="2" maxlength="500" placeholder="What this agent investigates or automates."></textarea>
+                </div>
+                <div class="field">
+                  <label for="f-tier">Trust Tier</label>
+                  <select id="f-tier">
+                    <option value="restricted">restricted (read-only sandbox, zero HA token)</option>
+                    <option value="ha-readonly">ha-readonly (sandbox + /media read-only)</option>
+                    <option value="ha-admin">ha-admin (/homeassistant + HA MCP + Tier-3 guard)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="f-timeout">Timeout (seconds)</label>
+                  <input id="f-timeout" type="number" min="15" max="900" value="180" required />
+                </div>
+                <div class="span-2 tier-callout" id="tier-callout"></div>
+                <div class="field">
+                  <label for="f-model">Model</label>
+                  <select id="f-model"></select>
+                  <input id="f-model-custom" type="text" placeholder="Optional custom model slug override" class="mt-xs" />
+                </div>
+                <div class="field">
+                  <label for="f-effort">Reasoning Effort</label>
+                  <select id="f-effort">
+                    <option value="">Default</option>
+                    <option value="low">low</option>
+                    <option value="medium">medium</option>
+                    <option value="high">high</option>
+                    <option value="xhigh">xhigh</option>
+                  </select>
+                </div>
+                <div class="toggle-group span-2">
+                  <label class="toggle-item">
+                    <input id="f-enabled" type="checkbox" checked />
+                    <span>Agent enabled</span>
+                  </label>
+                  <label class="toggle-item">
+                    <input id="f-ephemeral" type="checkbox" checked />
+                    <span>Ephemeral runs (clean brain/tmp after each run)</span>
+                  </label>
+                  <label class="toggle-item" id="wrap-dangerous-ha">
+                    <input id="f-dangerous-ha" type="checkbox" />
+                    <span>Allow dangerous HA actions (override Tier-3 guard)</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tab: Prompt -->
+            <div class="editor-panel" data-epanel="prompt">
+              <div class="panel">
+                <div class="field">
+                  <label for="f-prompt">System Instructions (<code>GEMINI.md</code>)</label>
+                  <textarea id="f-prompt" class="mono-editor" rows="16" placeholder="# Agent Instructions&#10;Describe role, tools, and output constraints."></textarea>
+                  <small class="hint">Written into this agent's isolated <code>$HOME/.gemini/GEMINI.md</code> before every run.</small>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tab: Tools, Permissions & Schema -->
+            <div class="editor-panel" data-epanel="tools">
+              <div class="panel stack">
+                <div>
+                  <h3 class="panel-title">Bundled Read-Only Tools</h3>
+                  <div class="checkbox-grid" id="tool-checkboxes">
+                    <label class="check-card">
+                      <input type="checkbox" value="unifi_readonly" />
+                      <span><strong>unifi_readonly.py</strong><small>GET-only UniFi Network v11.1.65 local API</small></span>
+                    </label>
+                    <label class="check-card">
+                      <input type="checkbox" value="vt_readonly" />
+                      <span><strong>vt_readonly.py</strong><small>Read-only VirusTotal v3 IP/domain/URL lookup</small></span>
+                    </label>
+                    <label class="check-card">
+                      <input type="checkbox" value="ha_readonly" />
+                      <span><strong>ha_readonly.py</strong><small>GET-only Home Assistant states/services</small></span>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="form-grid">
+                  <div class="field">
+                    <label for="f-allow-rules">Extra Allow Rules (one per line)</label>
+                    <textarea id="f-allow-rules" class="mono-editor" rows="4" placeholder="read_url(example.com)"></textarea>
+                  </div>
+                  <div class="field">
+                    <label for="f-deny-rules">Extra Deny Rules (one per line)</label>
+                    <textarea id="f-deny-rules" class="mono-editor" rows="4" placeholder="command(nc)"></textarea>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="f-extra-dirs">Extra Read-Only Directories (one per line, for ha-readonly)</label>
+                  <textarea id="f-extra-dirs" class="mono-editor" rows="2" placeholder="/media"></textarea>
+                </div>
+
+                <div class="field">
+                  <div class="label-row">
+                    <label for="f-mcp-config">MCP Configuration (<code>mcp_config.json</code>)</label>
+                    <button type="button" class="btn btn-ghost btn-xs" id="btn-format-mcp">Validate &amp; Format JSON</button>
+                  </div>
+                  <textarea id="f-mcp-config" class="mono-editor" rows="6"></textarea>
+                </div>
+
+                <div class="field">
+                  <div class="label-row">
+                    <label for="f-json-schema">Structured Output JSON Schema (<code>schema.json</code>, optional)</label>
+                    <button type="button" class="btn btn-ghost btn-xs" id="btn-format-schema">Validate &amp; Format JSON</button>
+                  </div>
+                  <textarea id="f-json-schema" class="mono-editor" rows="8" placeholder='Leave blank for free-text response, or paste JSON Schema.'></textarea>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tab: Secrets -->
+            <div class="editor-panel" data-epanel="secrets">
+              <div class="panel stack">
+                <div class="security-banner">
+                  <strong>Write-only encrypted-at-rest storage (mode <code>0600</code>):</strong>
+                  Secret values saved in <code>secrets.env</code> are never returned in plaintext by any API endpoint.
+                  Leave existing entries unchanged to preserve them.
+                </div>
+                <div id="secrets-existing-list" class="secrets-list"></div>
+                <div class="secrets-add">
+                  <h3 class="panel-title">Add or Update Secret</h3>
+                  <div id="secrets-new-rows" class="secrets-new-rows"></div>
+                  <div class="row-actions mt-sm">
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-add-secret-row">+ Add Row</button>
+                    <button type="button" class="btn btn-primary btn-sm" id="btn-save-secrets">Save Secrets</button>
+                  </div>
+                </div>
+                <p class="hint" id="secrets-hint-new">Save the new agent first before storing secrets, or fill rows now and they will be saved automatically right after creation.</p>
+              </div>
+            </div>
+
+            <!-- Tab: Triggers & Notifications -->
+            <div class="editor-panel" data-epanel="triggers">
+              <div class="panel form-grid">
+                <div class="toggle-group span-2">
+                  <label class="toggle-item">
+                    <input id="f-webhook-enabled" type="checkbox" checked />
+                    <span>Enable webhook trigger (<code>POST /api/webhooks/&lt;id&gt;</code>)</span>
+                  </label>
+                  <label class="toggle-item">
+                    <input id="f-dedup-enabled" type="checkbox" />
+                    <span>Enable webhook deduplication cooldown</span>
+                  </label>
+                </div>
+                <div class="field">
+                  <label for="f-dedup-cooldown">Cooldown Window (seconds)</label>
+                  <input id="f-dedup-cooldown" type="number" min="0" max="86400" value="1200" />
+                </div>
+                <div class="field">
+                  <label for="f-dedup-keys">Dedup Keys (comma-separated)</label>
+                  <input id="f-dedup-keys" type="text" placeholder="src_ip, dst_ip, signature" />
+                </div>
+
+                <div class="divider span-2"></div>
+
+                <div class="toggle-group span-2">
+                  <label class="toggle-item">
+                    <input id="f-notif-enabled" type="checkbox" checked />
+                    <span>Enable deterministic HA notifications</span>
+                  </label>
+                  <label class="toggle-item">
+                    <input id="f-notif-suppress-fp" type="checkbox" checked />
+                    <span>Suppress notifications when <code>likely_false_positive</code> is true</span>
+                  </label>
+                </div>
+                <div class="field">
+                  <label for="f-notif-min-sev">Minimum Notify Severity</label>
+                  <select id="f-notif-min-sev">
+                    <option value="info">info</option>
+                    <option value="low">low</option>
+                    <option value="medium" selected>medium</option>
+                    <option value="high">high</option>
+                    <option value="critical">critical</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="f-notif-event">HA Completion Event Name</label>
+                  <input id="f-notif-event" type="text" value="agy_agent_completed" pattern="[a-z0-9_]+" />
+                </div>
+                <div class="field span-2">
+                  <div class="label-row">
+                    <label>Home Assistant <code>notify.*</code> Targets</label>
+                    <button type="button" class="btn btn-ghost btn-xs" id="btn-refresh-notify">Refresh from HA</button>
+                  </div>
+                  <div id="notify-targets-list" class="checkbox-grid compact"></div>
+                  <input id="f-notif-custom" type="text" class="mt-xs" placeholder="Additional custom targets (comma-separated, e.g. notify.mobile_app_pixel)" />
+                </div>
+              </div>
+            </div>
+          </form>
+        </section>
+
+        <!-- View 3: Test Bench & Run History -->
+        <section id="view-testbench" class="view" aria-labelledby="heading-testbench">
+          <div class="section-head">
+            <div>
+              <h2 id="heading-testbench">Test Bench &amp; Run History</h2>
+              <p class="muted">Run live tests with sample UniFi IPS payloads or prompts and inspect structured verdicts.</p>
+            </div>
+          </div>
+
+          <div class="two-col">
+            <div class="panel stack">
+              <div class="field">
+                <label for="tb-agent">Select Agent</label>
+                <select id="tb-agent"></select>
+              </div>
+              <div class="mode-toggle" role="group" aria-label="Test input mode">
+                <button type="button" class="btn btn-sm is-active" data-tb-mode="webhook" id="tb-mode-webhook">Webhook JSON</button>
+                <button type="button" class="btn btn-sm" data-tb-mode="prompt" id="tb-mode-prompt">Direct Prompt</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-load-sample">Load Sample UniFi IPS Alert</button>
+              </div>
+              <div class="field" id="tb-webhook-wrap">
+                <label for="tb-payload">Webhook JSON Payload</label>
+                <textarea id="tb-payload" class="mono-editor" rows="12"></textarea>
+              </div>
+              <div class="field is-hidden" id="tb-prompt-wrap">
+                <label for="tb-prompt">Prompt Text</label>
+                <textarea id="tb-prompt" rows="8" placeholder="Enter a prompt to test this agent…"></textarea>
+              </div>
+              <div class="toggle-group">
+                <label class="toggle-item">
+                  <input id="tb-bypass-cooldown" type="checkbox" checked />
+                  <span>Bypass cooldown</span>
+                </label>
+                <label class="toggle-item">
+                  <input id="tb-dry-run" type="checkbox" checked />
+                  <span>Dry-run notifications</span>
+                </label>
+              </div>
+              <div class="row-actions">
+                <button type="button" class="btn btn-primary" id="btn-run-test">Run Test</button>
+                <span class="muted" id="tb-status-text"></span>
+              </div>
+            </div>
+
+            <div class="panel stack" id="tb-result-panel">
+              <h3 class="panel-title">Latest Test Result</h3>
+              <div id="tb-result-body" class="empty-state">
+                Run a test on the left to inspect the structured JSON verdict, token usage, and timing.
+              </div>
+            </div>
+          </div>
+
+          <div class="panel mt-lg">
+            <div class="section-head compact">
+              <h3 class="panel-title">Run &amp; Dedup History</h3>
+              <div class="filter-row">
+                <select id="hist-agent" aria-label="Filter by agent"><option value="">All agents</option></select>
+                <select id="hist-status" aria-label="Filter by status">
+                  <option value="">All statuses</option>
+                  <option value="SUCCESS">SUCCESS</option>
+                  <option value="DEDUPLICATED">DEDUPLICATED</option>
+                  <option value="ERROR">ERROR</option>
+                  <option value="TIMEOUT">TIMEOUT</option>
+                  <option value="RUNNING">RUNNING</option>
+                </select>
+                <select id="hist-trigger" aria-label="Filter by trigger">
+                  <option value="">All triggers</option>
+                  <option value="webhook">webhook</option>
+                  <option value="test">test</option>
+                  <option value="api">api</option>
+                </select>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-history">Refresh</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Agent</th>
+                    <th>Trigger</th>
+                    <th>Status</th>
+                    <th>Duration</th>
+                    <th>Summary</th>
+                  </tr>
+                </thead>
+                <tbody id="history-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- View 4: System & Auth -->
+        <section id="view-system" class="view" aria-labelledby="heading-system">
+          <div class="section-head">
+            <div>
+              <h2 id="heading-system">System &amp; Auth</h2>
+              <p class="muted">Manage your subscription-backed Antigravity OAuth session, quotas, and Trigger API bearer token.</p>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-system">Refresh Status</button>
+          </div>
+
+          <div class="two-col">
+            <div class="panel stack">
+              <div class="label-row">
+                <h3 class="panel-title">Subscription OAuth Status</h3>
+                <span class="badge" id="sys-auth-badge">Checking…</span>
+              </div>
+              <dl class="meta-list">
+                <div><dt>CLI Version</dt><dd id="sys-agy-version">—</dd></div>
+                <div><dt>Detail</dt><dd id="sys-auth-detail">—</dd></div>
+                <div><dt>Token File</dt><dd id="sys-token-file">—</dd></div>
+                <div><dt>Max Concurrent Runs</dt><dd id="sys-concurrency">—</dd></div>
+              </dl>
+            </div>
+
+            <div class="panel stack">
+              <h3 class="panel-title">Trigger API Bearer Token</h3>
+              <p class="muted">Required on port <code id="sys-trigger-port">8120</code> for <code>/api/webhooks/{id}</code> and <code>/api/agents/{id}/run</code>.</p>
+              <div class="token-box">
+                <code id="sys-bearer-display">••••••••</code>
+              </div>
+              <div class="row-actions">
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-reveal-token">Reveal</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-token">Copy</button>
+                <button type="button" class="btn btn-danger btn-sm" id="btn-rotate-token">Rotate Token</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel mt-lg stack">
+            <div class="label-row">
+              <h3 class="panel-title">Antigravity Quota Usage</h3>
+              <button type="button" class="btn btn-ghost btn-xs" id="btn-refresh-usage">Refresh Quotas</button>
+            </div>
+            <div id="usage-bars" class="quota-list"></div>
+          </div>
+
+          <div class="panel mt-lg stack">
+            <div class="label-row">
+              <div>
+                <h3 class="panel-title">One-Time Google OAuth Sign-In Terminal (<code>ttyd</code>)</h3>
+                <p class="muted">Run <code>agy login --no-browser</code> in the terminal below, open the printed Google URL in a browser tab, sign in, and paste the authorization code back here.</p>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-reload-ttyd">Reload Terminal</button>
+            </div>
+            <div class="ttyd-frame-wrap">
+              <iframe id="ttyd-iframe" src="./ttyd/" title="Antigravity OAuth Login Terminal" loading="lazy"></iframe>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- Dialog: Delete Confirmation -->
+    <dialog id="dlg-delete" class="modal">
+      <form method="dialog" class="modal-card">
+        <h3>Delete Agent?</h3>
+        <p id="dlg-delete-text" class="muted">This removes the agent's configuration, prompt, workspace, and secrets.</p>
+        <div class="modal-actions">
+          <button type="submit" value="cancel" class="btn btn-secondary">Cancel</button>
+          <button type="submit" value="confirm" class="btn btn-danger">Delete Agent</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Dialog: Clone Agent -->
+    <dialog id="dlg-clone" class="modal">
+      <form id="clone-form" class="modal-card">
+        <h3>Clone Agent</h3>
+        <p class="muted">Secrets are intentionally not copied to the cloned agent.</p>
+        <div class="field">
+          <label for="clone-id">New Agent ID</label>
+          <input id="clone-id" type="text" required pattern="[a-z0-9][a-z0-9_\-]{0,62}" autocomplete="off" />
+        </div>
+        <div class="field">
+          <label for="clone-name">New Display Name</label>
+          <input id="clone-name" type="text" required maxlength="120" />
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" id="btn-clone-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary">Clone Agent</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Dialog: Copy Webhook / HA YAML -->
+    <dialog id="dlg-snippets" class="modal modal-lg">
+      <div class="modal-card">
+        <div class="label-row">
+          <h3 id="dlg-snippets-title">Integration Snippets</h3>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-snippets-close">Close</button>
+        </div>
+        <div class="stack mt-sm">
+          <div>
+            <div class="label-row"><span class="field-label">Webhook Endpoint</span><button type="button" class="btn btn-ghost btn-xs" data-copy-target="snip-webhook">Copy</button></div>
+            <pre class="code-block" id="snip-webhook"></pre>
+          </div>
+          <div>
+            <div class="label-row"><span class="field-label">cURL Example</span><button type="button" class="btn btn-ghost btn-xs" data-copy-target="snip-curl">Copy</button></div>
+            <pre class="code-block" id="snip-curl"></pre>
+          </div>
+          <div>
+            <div class="label-row"><span class="field-label">Home Assistant <code>rest_command</code> YAML</span><button type="button" class="btn btn-ghost btn-xs" data-copy-target="snip-yaml">Copy</button></div>
+            <pre class="code-block" id="snip-yaml"></pre>
+          </div>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Dialog: Run Detail Inspector -->
+    <dialog id="dlg-run" class="modal modal-lg">
+      <div class="modal-card">
+        <div class="label-row">
+          <h3 id="dlg-run-title">Run Details</h3>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-run-close">Close</button>
+        </div>
+        <div id="dlg-run-body" class="stack mt-sm"></div>
+      </div>
+    </dialog>
+
+    <!-- Dialog: Rotate Bearer Token -->
+    <dialog id="dlg-rotate" class="modal">
+      <form method="dialog" class="modal-card">
+        <h3>Rotate Bearer Token?</h3>
+        <p class="muted">Any existing Home Assistant <code>rest_command</code> or UniFi webhooks using the old token will immediately receive 401 Unauthorized until updated.</p>
+        <div class="modal-actions">
+          <button type="submit" value="cancel" class="btn btn-secondary">Cancel</button>
+          <button type="submit" value="confirm" class="btn btn-danger">Rotate Token</button>
+        </div>
+      </form>
+    </dialog>
+
+    <script src="./app.js" defer></script>
+  </body>
+</html>

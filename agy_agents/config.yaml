@@ -1,0 +1,47 @@
+name: "Antigravity Agents"
+version: "0.1.0"
+slug: "agy_agents"
+description: "Run isolated multi-agent Google Antigravity CLI workflows from Home Assistant with a built-in Ingress Web UI"
+url: "https://github.com/chrillebile/ha-agy-agents"
+image: "ghcr.io/chrillebile/ha-agy-agents"
+arch:
+  - amd64
+  - aarch64
+startup: application
+boot: auto
+init: false
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:robot-outline
+panel_title: "AGY Agents"
+panel_admin: true
+ports:
+  8120/tcp: null
+ports_description:
+  8120/tcp: "Optional external Trigger API (Bearer auth required). Leave unset for internal HA Docker network only."
+watchdog: "http://[HOST]:8120/api/health"
+homeassistant_api: true
+hassio_api: true
+hassio_role: homeassistant
+map:
+  - type: homeassistant_config
+    read_only: false
+  - type: media
+    read_only: true
+  - type: share
+    read_only: true
+backup: hot
+backup_exclude:
+  - "*.pyc"
+  - "agents/*/tmp/*"
+  - "agents/*/home/.gemini/antigravity-cli/brain/*"
+options:
+  max_concurrent_runs: 2
+  default_timeout_seconds: 180
+  default_model: ""
+  log_level: info
+schema:
+  max_concurrent_runs: "int(1,8)"
+  default_timeout_seconds: "int(30,900)"
+  default_model: str?
+  log_level: "list(debug|info|warning|error)"

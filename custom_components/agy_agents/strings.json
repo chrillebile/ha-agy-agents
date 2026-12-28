@@ -1,0 +1,140 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Antigravity Agents",
+        "description": "Enter your add-on Trigger API URL (port 8120) and Bearer token from System & Auth in the Ingress Web UI.",
+        "data": {
+          "url": "Trigger API URL",
+          "token": "Bearer Token"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Reauthenticate Antigravity Agents",
+        "description": "Enter the updated Bearer token for {url}.",
+        "data": {
+          "token": "Bearer Token"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not reach the Antigravity Agents Trigger API. Verify the URL and that the add-on is running.",
+      "invalid_auth": "Invalid Bearer token. Copy the current token from System & Auth in the Ingress Web UI.",
+      "unknown": "Unexpected error communicating with Antigravity Agents."
+    },
+    "abort": {
+      "already_configured": "This Antigravity Agents hub URL is already configured.",
+      "reauth_successful": "Reauthentication was successful."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Antigravity Agents Options",
+        "data": {
+          "scan_interval": "Poll interval (seconds)",
+          "default_timeout": "Default run timeout (seconds)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "auth_connected": {
+        "name": "Auth connected"
+      }
+    },
+    "sensor": {
+      "active_runs": {
+        "name": "Active runs"
+      },
+      "agent_count": {
+        "name": "Agent count"
+      },
+      "quota_remaining": {
+        "name": "Quota remaining"
+      },
+      "last_status": {
+        "name": "Last status"
+      },
+      "last_severity": {
+        "name": "Last severity"
+      },
+      "last_run": {
+        "name": "Last run"
+      }
+    },
+    "select": {
+      "active_agent": {
+        "name": "Active agent"
+      }
+    },
+    "conversation": {
+      "active_agent_assistant": {
+        "name": "Active agent"
+      }
+    }
+  },
+  "services": {
+    "run": {
+      "name": "Run agent",
+      "description": "Execute an Antigravity agent with a prompt and optionally return the structured verdict response.",
+      "fields": {
+        "agent_device": {
+          "name": "Agent device",
+          "description": "Select an Antigravity agent device. Leave blank to use Agent ID or the active agent selector."
+        },
+        "agent_id": {
+          "name": "Agent ID",
+          "description": "Optional agent ID slug (for example: security, ha-admin, camera-vision)."
+        },
+        "prompt": {
+          "name": "Prompt",
+          "description": "Instruction or question to send to the agent."
+        },
+        "async": {
+          "name": "Run asynchronously",
+          "description": "Queue the run in the background and return immediately instead of waiting for completion."
+        },
+        "dry_run_notify": {
+          "name": "Dry-run notifications",
+          "description": "Skip sending Home Assistant notify.* calls while still returning the verdict."
+        },
+        "timeout": {
+          "name": "Timeout",
+          "description": "Optional per-run timeout override in seconds (15 to 900)."
+        }
+      }
+    },
+    "webhook": {
+      "name": "Send webhook alert",
+      "description": "Submit a structured JSON alert payload to an agent webhook endpoint with sanitization and deduplication.",
+      "fields": {
+        "agent_device": {
+          "name": "Agent device",
+          "description": "Select an Antigravity agent device. Leave blank to use Agent ID or the active agent selector."
+        },
+        "agent_id": {
+          "name": "Agent ID",
+          "description": "Optional agent ID slug whose webhook should receive the payload."
+        },
+        "payload": {
+          "name": "Payload",
+          "description": "JSON object containing the alert or event fields."
+        }
+      }
+    },
+    "refresh_agents": {
+      "name": "Refresh agents",
+      "description": "Bypass status cache and immediately sync agents, status, and quota from the add-on."
+    }
+  },
+  "exceptions": {
+    "no_hub_configured": {
+      "message": "No Antigravity Agents hub is configured or loaded."
+    },
+    "agent_not_found": {
+      "message": "The requested Antigravity agent could not be found."
+    }
+  }
+}

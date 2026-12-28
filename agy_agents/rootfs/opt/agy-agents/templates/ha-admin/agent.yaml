@@ -1,0 +1,32 @@
+id: ha-admin
+name: HA Engineer
+description: >-
+  Full Home Assistant engineer with /homeassistant workspace access, HA MCP integration,
+  pre-edit YAML backups, and Tier-3 safety guards blocking lock unlocks, alarm disarms,
+  core file deletions, and host reboots.
+trust_tier: ha-admin
+enabled: true
+model: ""
+effort: high
+timeout_seconds: 300
+ephemeral: false
+tools:
+  - ha_readonly
+extra_dirs: []
+permissions:
+  allow: []
+  deny: []
+  ask: []
+dedup:
+  enabled: false
+  cooldown_seconds: 600
+  keys: []
+notifications:
+  enabled: true
+  notify_targets:
+    - notify.persistent_notification
+  min_notify_severity: info
+  suppress_false_positives: false
+  event_name: agy_agent_completed
+webhook_enabled: false
+allow_dangerous_ha: false
