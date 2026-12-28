@@ -27,8 +27,12 @@ VALID_LOG_LEVELS = frozenset({"debug", "info", "warning", "error"})
 
 
 def resolve_log_level(raw: str | None = None) -> str:
-    """Resolve LOG_LEVEL env var into a safe lowercase level name."""
-    candidate = (raw if raw is not None else os.environ.get("LOG_LEVEL", "info")).strip().lower()
+    """Resolve AGY_LOG_LEVEL (or fallback LOG_LEVEL) env var into a safe lowercase level name."""
+    if raw is not None:
+        value = raw
+    else:
+        value = os.environ.get("AGY_LOG_LEVEL") or os.environ.get("LOG_LEVEL", "info")
+    candidate = value.strip().lower()
     if candidate in VALID_LOG_LEVELS:
         return candidate
     return "info"
