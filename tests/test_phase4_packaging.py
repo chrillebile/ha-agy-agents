@@ -106,6 +106,18 @@ def test_dockerfile_and_workflows() -> None:
     assert "AGY_CLI_DISABLE_AUTO_UPDATE" in dockerfile
     assert "chmod a+x" in dockerfile
 
+    import re
+
+    pinned_re = re.compile(
+        r"^\s*-?\s*uses:\s+[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}\s+#\s+v\d+\.\d+\.\d+\s*$"
+    )
+    for wf_name in ("ci.yaml", "build.yaml"):
+        wf_text = (REPO_ROOT / ".github" / "workflows" / wf_name).read_text(encoding="utf-8")
+        uses_lines = [line for line in wf_text.splitlines() if re.match(r"^\s*-?\s*uses:\s+", line)]
+        assert uses_lines, f"No uses: lines found in {wf_name}"
+        for line in uses_lines:
+            assert pinned_re.match(line), f"Unpinned action in {wf_name}: {line!r}"
+
     ci_wf = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "ci.yaml").read_text("utf-8"))
     assert isinstance(ci_wf, dict)
     assert "python-tests-and-lint" in ci_wf["jobs"]
