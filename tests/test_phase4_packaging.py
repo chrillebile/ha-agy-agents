@@ -163,7 +163,9 @@ def test_dockerfile_and_workflows() -> None:
     )
     assert "ghcr.io/" in meta_step["with"]["images"]
     assert "type=ref,event=pr" in meta_step["with"]["tags"]
-    assert "steps.addon.outputs.version" in meta_step["with"]["tags"]
+    assert "type=semver,pattern={{version}}" in meta_step["with"]["tags"]
+    assert "type=semver,pattern={{major}}.{{minor}}" in meta_step["with"]["tags"]
+    assert "type=raw" not in meta_step["with"]["tags"]
     login_step = next(
         s for s in build_steps if str(s.get("uses", "")).startswith("docker/login-action")
     )
@@ -174,6 +176,7 @@ def test_dockerfile_and_workflows() -> None:
         s for s in build_steps if str(s.get("uses", "")).startswith("docker/build-push-action")
     )
     assert push_step["with"]["platforms"] == "linux/amd64,linux/arm64"
+    assert "BUILD_VERSION=${{ steps.addon.outputs.version }}" in push_step["with"]["build-args"]
     assert push_step["with"]["tags"] == "${{ steps.meta.outputs.tags }}"
     assert push_step["with"]["labels"] == "${{ steps.meta.outputs.labels }}"
     assert "dependabot[bot]" in str(push_step["with"]["push"])
