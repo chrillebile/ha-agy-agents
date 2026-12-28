@@ -15,10 +15,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import uvicorn
 import websocket
 from app.dedup import DedupCache
 from app.ha_client import HAClient
-from app.ingress_api import create_ingress_app
+from app.ingress_api import _is_ingress_ip_allowed, create_ingress_app
+from app.main import build_uvicorn_configs
 from app.models import (
     SECRET_MASK,
     AgentConfig,
@@ -32,7 +34,7 @@ from app.store import AgentStore, AppConfig
 from wsproto import ConnectionType, WSConnection
 from wsproto.events import AcceptConnection, BytesMessage, CloseConnection, Request, TextMessage
 
-from tests.conftest import RunningUvicorn, find_free_port
+from tests.conftest import RunningUvicorn, find_free_port, wait_for_port
 
 
 def _http_json(
@@ -492,24 +494,78 @@ def test_dual_port_separation_and_ingress_ip_restriction(
             "ingress_port": find_free_port(),
         }
     )
+    assert _is_ingress_ip_allowed("172.30.32.2", restricted_cfg) is True
+    assert _is_ingress_ip_allowed("::ffff:172.30.32.2", restricted_cfg) is True
+    assert _is_ingress_ip_allowed("203.0.113.50", restricted_cfg) is False
+
     r_store = AgentStore(restricted_cfg)
     r_ha = HAClient(restricted_cfg)
-    r_srv = RunningUvicorn(
-        create_ingress_app(
-            restricted_cfg,
-            r_store,
-            DedupCache(r_store),
-            AgentRunner(restricted_cfg, r_store, r_ha),
-            r_ha,
-        ),
-        restricted_cfg.ingress_host,
-        restricted_cfg.ingress_port,
-    ).start()
+    r_app = create_ingress_app(
+        restricted_cfg,
+        r_store,
+        DedupCache(r_store),
+        AgentRunner(restricted_cfg, r_store, r_ha),
+        r_ha,
+    )
+    r_ingress_cfg, r_trigger_cfg = build_uvicorn_configs(restricted_cfg, r_app, object(), "error")
+    assert r_ingress_cfg.proxy_headers is False
+    assert r_trigger_cfg.proxy_headers is False
+
+    r_server = uvicorn.Server(r_ingress_cfg)
+    r_thread = threading.Thread(target=r_server.run, daemon=True)
+    r_thread.start()
+    wait_for_port(restricted_cfg.ingress_host, restricted_cfg.ingress_port)
     try:
-        code, _ = _http_json("GET", f"{r_srv.base_url}/api/agents")
+        r_url = f"http://{restricted_cfg.ingress_host}:{restricted_cfg.ingress_port}"
+        code, _ = _http_json("GET", f"{r_url}/api/agents")
+        assert code == 403
+        # Spoofed X-Forwarded-For must NOT bypass Supervisor peer IP check
+        code, _ = _http_json(
+            "GET",
+            f"{r_url}/api/agents",
+            headers={"X-Forwarded-For": "172.30.32.2"},
+        )
         assert code == 403
     finally:
-        r_srv.stop()
+        r_server.should_exit = True
+        r_thread.join(timeout=5.0)
+
+    # Local dev peer IP must remain allowed even when X-Forwarded-For contains a client IP
+    local_cfg = AppConfig(
+        **{
+            **temp_env.__dict__,
+            "supervisor_token": "",
+            "ingress_allow_all": False,
+            "ingress_port": find_free_port(),
+        }
+    )
+    l_store = AgentStore(local_cfg)
+    l_ha = HAClient(local_cfg)
+    l_app = create_ingress_app(
+        local_cfg,
+        l_store,
+        DedupCache(l_store),
+        AgentRunner(local_cfg, l_store, l_ha),
+        l_ha,
+    )
+    l_ingress_cfg, _ = build_uvicorn_configs(local_cfg, l_app, object(), "error")
+    assert l_ingress_cfg.proxy_headers is False
+
+    l_server = uvicorn.Server(l_ingress_cfg)
+    l_thread = threading.Thread(target=l_server.run, daemon=True)
+    l_thread.start()
+    wait_for_port(local_cfg.ingress_host, local_cfg.ingress_port)
+    try:
+        l_url = f"http://{local_cfg.ingress_host}:{local_cfg.ingress_port}"
+        code, _ = _http_json(
+            "GET",
+            f"{l_url}/api/agents",
+            headers={"X-Forwarded-For": "203.0.113.50"},
+        )
+        assert code == 200
+    finally:
+        l_server.should_exit = True
+        l_thread.join(timeout=5.0)
 
 
 def test_ttyd_http_and_websocket_proxy(temp_env: AppConfig) -> None:

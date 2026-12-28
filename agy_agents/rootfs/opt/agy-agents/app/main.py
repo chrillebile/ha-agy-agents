@@ -53,6 +53,33 @@ def build_apps(config: AppConfig) -> tuple[AgentStore, AgentRunner, object, obje
     return store, runner, ingress_app, trigger_app
 
 
+def build_uvicorn_configs(
+    cfg: AppConfig,
+    ingress_app: object,
+    trigger_app: object,
+    log_level: str,
+) -> tuple[uvicorn.Config, uvicorn.Config]:
+    """Build Uvicorn configs for the Ingress UI and Trigger API servers."""
+    # proxy_headers=False preserves the real TCP socket peer IP (172.30.32.2 from HA Supervisor)
+    # so Ingress IP enforcement works behind reverse proxies and resists X-Forwarded-For spoofing.
+    ingress_cfg = uvicorn.Config(
+        ingress_app,  # type: ignore[arg-type]
+        host=cfg.ingress_host,
+        port=cfg.ingress_port,
+        log_level=log_level,
+        proxy_headers=False,
+        ws="wsproto",
+    )
+    trigger_cfg = uvicorn.Config(
+        trigger_app,  # type: ignore[arg-type]
+        host=cfg.trigger_host,
+        port=cfg.trigger_port,
+        log_level=log_level,
+        proxy_headers=False,
+    )
+    return ingress_cfg, trigger_cfg
+
+
 async def serve(config: AppConfig | None = None) -> None:
     """Run Ingress UI (:8099) and Trigger API (:8120) concurrently."""
     log_level = resolve_log_level()
@@ -60,26 +87,9 @@ async def serve(config: AppConfig | None = None) -> None:
     cfg = config or AppConfig.from_env()
     _, runner, ingress_app, trigger_app = build_apps(cfg)
 
-    ingress_server = uvicorn.Server(
-        uvicorn.Config(
-            ingress_app,  # type: ignore[arg-type]
-            host=cfg.ingress_host,
-            port=cfg.ingress_port,
-            log_level=log_level,
-            proxy_headers=True,
-            forwarded_allow_ips="*",
-            ws="wsproto",
-        )
-    )
-    trigger_server = uvicorn.Server(
-        uvicorn.Config(
-            trigger_app,  # type: ignore[arg-type]
-            host=cfg.trigger_host,
-            port=cfg.trigger_port,
-            log_level=log_level,
-            proxy_headers=False,
-        )
-    )
+    ingress_cfg, trigger_cfg = build_uvicorn_configs(cfg, ingress_app, trigger_app, log_level)
+    ingress_server = uvicorn.Server(ingress_cfg)
+    trigger_server = uvicorn.Server(trigger_cfg)
 
     loop = asyncio.get_running_loop()
 
