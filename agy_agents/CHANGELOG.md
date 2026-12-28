@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/chrillebile/ha-agy-agents/compare/v0.1.1...v0.1.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* **s6:** rename exported LOG_LEVEL to AGY_LOG_LEVEL to avoid bashio crash ([#11](https://github.com/chrillebile/ha-agy-agents/issues/11)) ([3c75140](https://github.com/chrillebile/ha-agy-agents/commit/3c75140eae61b9a9bfcf85e80bcd28dffdd41799))
+
 ## [0.1.1](https://github.com/chrillebile/ha-agy-agents/compare/v0.1.0...v0.1.1) (2026-12-28)
 
 
