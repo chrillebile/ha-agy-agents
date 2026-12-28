@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.4](https://github.com/chrillebile/ha-agy-agents/compare/v0.1.3...v0.1.4) (2026-12-28)
+
+
+### Bug Fixes
+
+* **ttyd:** fix gzip response handling and ws frame reassembly in ttyd proxy ([#15](https://github.com/chrillebile/ha-agy-agents/issues/15)) ([67172ca](https://github.com/chrillebile/ha-agy-agents/commit/67172caddb7a17c9b97e1ebc566acc08d6feef2f))
+
 ## [0.1.3](https://github.com/chrillebile/ha-agy-agents/compare/v0.1.2...v0.1.3) (2026-12-28)
 
 
