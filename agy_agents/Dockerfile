@@ -3,7 +3,9 @@ ARG BUILD_FROM=ghcr.io/home-assistant/base-debian:trixie
 FROM ${BUILD_FROM}
 
 ARG BUILD_ARCH
+# x-release-please-start-version
 ARG BUILD_VERSION="0.1.0"
+# x-release-please-end
 ARG TARGETARCH
 ARG HA_CLI_VERSION="6.2.0"
 ARG TTYD_VERSION="1.7.7"
