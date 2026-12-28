@@ -8,7 +8,8 @@ mkdir -p \
     /data/agents \
     /data/backups \
     /data/.auth/home/.gemini/antigravity-cli \
-    /data/.auth/home/.gemini/config
+    /data/.auth/home/.gemini/config \
+    /data/.auth/home/.config/antigravity
 
 chmod 700 \
     /data/agents \
@@ -17,7 +18,9 @@ chmod 700 \
     /data/.auth/home \
     /data/.auth/home/.gemini \
     /data/.auth/home/.gemini/antigravity-cli \
-    /data/.auth/home/.gemini/config
+    /data/.auth/home/.gemini/config \
+    /data/.auth/home/.config \
+    /data/.auth/home/.config/antigravity
 
 # Ensure a strong Bearer token exists for the trigger-only API (:8120)
 PYTHON_BIN="/opt/agy-venv/bin/python3"
@@ -48,15 +51,39 @@ rm -f /run/s6/container_environment/LOG_LEVEL
 printf '%s' "/opt/agy-venv/bin/python3" > /run/s6/container_environment/AGY_PYTHON_BIN
 printf '%s' "/usr/local/bin/agy" > /run/s6/container_environment/AGY_BIN
 printf '%s' "127.0.0.1 1 127.0.0.1 22" > /run/s6/container_environment/SSH_CONNECTION
+printf '%s' "true" > /run/s6/container_environment/AGY_CLI_FORCE_FILE_TOKEN_STORAGE
 printf '%s' "true" > /run/s6/container_environment/AGY_CLI_DISABLE_AUTO_UPDATE
 
-# Refresh OAuth token symlinks for any existing agent workspaces
-CANONICAL_TOKEN="/data/.auth/home/.gemini/antigravity-cli/antigravity-oauth-token"
+# Refresh unified + legacy OAuth credential symlinks for any existing agent workspaces
+AUTH_HOME="/data/.auth/home"
+LEGACY_REL=".gemini/antigravity-cli/antigravity-oauth-token"
+UNIFIED_REL=".gemini/antigravity-cli/antigravity-oauth-token-unified"
+AUTH_REL_PATHS=(
+    "${UNIFIED_REL}"
+    ".gemini/antigravity-cli/antigravity-oauth-token-unified-session"
+    "${LEGACY_REL}"
+    ".gemini/antigravity-unified-session"
+    ".config/antigravity/credential-user-scope"
+)
+HAS_UNIFIED=0
+if [[ -e "${AUTH_HOME}/${UNIFIED_REL}" ]]; then
+    HAS_UNIFIED=1
+fi
 for agent_dir in /data/agents/*; do
     [[ -d "${agent_dir}" ]] || continue
-    cli_dir="${agent_dir}/home/.gemini/antigravity-cli"
-    mkdir -p "${cli_dir}"
-    ln -sfn "${CANONICAL_TOKEN}" "${cli_dir}/antigravity-oauth-token"
+    agent_home="${agent_dir}/home"
+    mkdir -p "${agent_home}/.gemini/antigravity-cli" "${agent_home}/.config/antigravity"
+    for rel in "${AUTH_REL_PATHS[@]}"; do
+        canonical="${AUTH_HOME}/${rel}"
+        link_path="${agent_home}/${rel}"
+        if [[ -e "${canonical}" ]]; then
+            ln -sfn "${canonical}" "${link_path}"
+        elif [[ "${rel}" == "${LEGACY_REL}" && "${HAS_UNIFIED}" -eq 0 ]]; then
+            ln -sfn "${canonical}" "${link_path}"
+        elif [[ -L "${link_path}" ]]; then
+            rm -f "${link_path}"
+        fi
+    done
 done
 
 # One-time template seeding is executed safely by AgentStore.sync_default_templates()

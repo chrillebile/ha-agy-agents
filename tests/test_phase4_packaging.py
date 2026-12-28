@@ -70,6 +70,14 @@ def test_s6_overlay_v3_layout_and_scripts() -> None:
     init_script = (S6_ROOT / "scripts" / "init-agy-agents.sh").read_text(encoding="utf-8")
     assert "/run/s6/container_environment/AGY_LOG_LEVEL" in init_script
     assert "> /run/s6/container_environment/LOG_LEVEL" not in init_script
+    assert "/run/s6/container_environment/AGY_CLI_FORCE_FILE_TOKEN_STORAGE" in init_script
+    assert "antigravity-oauth-token-unified" in init_script
+    assert "credential-user-scope" in init_script
+
+    login_shell = (ROOTFS / "opt" / "agy-agents" / "bin" / "agy-login-shell.sh").read_text(
+        encoding="utf-8"
+    )
+    assert 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE="true"' in login_shell
 
     shell_scripts = [
         S6_ROOT / "scripts" / "init-agy-agents.sh",
@@ -113,6 +121,7 @@ def test_dockerfile_and_workflows() -> None:
     assert "ttyd" not in dockerfile[apt_start:apt_end]
     assert "COPY rootfs /" in dockerfile
     assert "# hadolint ignore=DL3008" in dockerfile
+    assert "AGY_CLI_FORCE_FILE_TOKEN_STORAGE" in dockerfile
     assert "AGY_CLI_DISABLE_AUTO_UPDATE" in dockerfile
     assert "chmod a+x" in dockerfile
 

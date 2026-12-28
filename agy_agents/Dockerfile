@@ -24,6 +24,7 @@ ENV \
     PIP_NO_CACHE_DIR="1" \
     PYTHONDONTWRITEBYTECODE="1" \
     PYTHONUNBUFFERED="1" \
+    AGY_CLI_FORCE_FILE_TOKEN_STORAGE="true" \
     AGY_CLI_DISABLE_AUTO_UPDATE="true" \
     PATH="/opt/agy-venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 

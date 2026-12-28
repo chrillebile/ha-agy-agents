@@ -3,11 +3,12 @@ set -euo pipefail
 
 export HOME="/data/.auth/home"
 export SSH_CONNECTION="127.0.0.1 1 127.0.0.1 22"
+export AGY_CLI_FORCE_FILE_TOKEN_STORAGE="true"
 export AGY_CLI_DISABLE_AUTO_UPDATE="true"
 export TERM="xterm-256color"
 
-mkdir -p "${HOME}/.gemini/antigravity-cli" "${HOME}/.gemini/config"
-chmod 700 "${HOME}" "${HOME}/.gemini" "${HOME}/.gemini/antigravity-cli" "${HOME}/.gemini/config"
+mkdir -p "${HOME}/.gemini/antigravity-cli" "${HOME}/.gemini/config" "${HOME}/.config/antigravity"
+chmod 700 "${HOME}" "${HOME}/.gemini" "${HOME}/.gemini/antigravity-cli" "${HOME}/.gemini/config" "${HOME}/.config" "${HOME}/.config/antigravity"
 
 cat <<'EOF'
 ==========================================================

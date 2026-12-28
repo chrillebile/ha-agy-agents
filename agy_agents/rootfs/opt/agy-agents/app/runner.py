@@ -24,7 +24,15 @@ from app.models import (
     UsageReport,
 )
 from app.security import SAFE_PATH_ENV, prepare_agent_runtime, summarize_input
-from app.store import AUTH_ENV_SSH, AgentStore, AppConfig, _atomic_write_bytes, utc_now_iso
+from app.store import (
+    AUTH_CREDENTIAL_REL_PATHS,
+    AUTH_ENV_SSH,
+    AUTH_NON_EMPTY_TOKEN_REL_PATHS,
+    AgentStore,
+    AppConfig,
+    _atomic_write_bytes,
+    utc_now_iso,
+)
 
 FALLBACK_MODELS: tuple[ModelOption, ...] = (
     ModelOption(slug="", label="Account Default"),
@@ -56,6 +64,7 @@ def _auth_cli_env(config: AppConfig, auth_home: Path) -> dict[str, str]:
         "LC_ALL": "C.UTF-8",
         "TERM": "xterm-256color",
         "SSH_CONNECTION": AUTH_ENV_SSH,
+        "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "true",
         "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
     }
 
@@ -146,16 +155,18 @@ class AgentRunner:
         return cmd
 
     async def _sync_back_oauth_token(self, agent_home: Path) -> None:
-        """If `agy` refreshed the token via atomic rename (replacing symlink), sync it back."""
-        link_path = agent_home / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
-        canonical = self.store.auth_token_path.resolve()
+        """If `agy` refreshed any OAuth file via atomic rename, sync it back and relink."""
         async with self._auth_sync_lock:
-            if link_path.exists() and not link_path.is_symlink():
-                refreshed = link_path.read_bytes()
-                if refreshed:
-                    _atomic_write_bytes(canonical, refreshed, mode=0o600)
-                link_path.unlink()
-                os.symlink(str(canonical), str(link_path))
+            for rel in AUTH_CREDENTIAL_REL_PATHS:
+                link_path = agent_home / rel
+                canonical = (self.store.auth_home / rel).resolve(strict=False)
+                if link_path.exists() and not link_path.is_symlink():
+                    refreshed = link_path.read_bytes()
+                    if refreshed or rel not in AUTH_NON_EMPTY_TOKEN_REL_PATHS:
+                        _atomic_write_bytes(canonical, refreshed, mode=0o600)
+                    link_path.unlink()
+                    if canonical.exists():
+                        os.symlink(str(canonical), str(link_path))
 
     @staticmethod
     def _cleanup_ephemeral(agent_home: Path, tmp_dir: Path) -> None:
@@ -300,8 +311,13 @@ class AgentRunner:
                         raw_usage = envelope.get("usage")
                         if isinstance(raw_usage, dict):
                             usage = raw_usage
-                        if isinstance(envelope.get("duration_seconds"), (int, float)):
-                            duration = round(float(envelope["duration_seconds"]), 3)
+                        env_dur = envelope.get("duration_seconds")
+                        if (
+                            isinstance(env_dur, (int, float))
+                            and not isinstance(env_dur, bool)
+                            and env_dur > 0
+                        ):
+                            duration = round(float(env_dur), 3)
                         if proc.returncode == 0 and env_status in {"", "SUCCESS"}:
                             status = "SUCCESS"
                         else:
@@ -399,7 +415,7 @@ class AgentRunner:
         return False, (err or out)
 
     async def get_auth_status(self) -> AuthStatus:
-        token_present = self.store.auth_token_path.is_file()
+        token_present = self.store.has_auth_token_file()
         available, version = await self.get_agy_version()
         if not available:
             return AuthStatus(

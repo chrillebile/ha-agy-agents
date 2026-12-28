@@ -42,13 +42,14 @@ def main() -> int:
 
     if args[0] == "login":
         if "--status" in args:
-            token_path = (
-                Path(os.environ.get("HOME", ""))
-                / ".gemini"
-                / "antigravity-cli"
-                / "antigravity-oauth-token"
-            )
-            if os.environ.get("FAKE_AGY_SIGNED_IN", "1") == "1" or token_path.exists():
+            cli_dir = Path(os.environ.get("HOME", "")) / ".gemini" / "antigravity-cli"
+            token_path = cli_dir / "antigravity-oauth-token"
+            unified_token_path = cli_dir / "antigravity-oauth-token-unified"
+            if (
+                os.environ.get("FAKE_AGY_SIGNED_IN", "1") == "1"
+                or unified_token_path.exists()
+                or token_path.exists()
+            ):
                 print("Signed in as test@example.com")
                 return 0
             print("Not signed in", file=sys.stderr)
@@ -125,6 +126,19 @@ def main() -> int:
         tmp_tok.write_text(os.environ["FAKE_AGY_REFRESH_TOKEN"], encoding="utf-8")
         os.replace(tmp_tok, tok_path)
 
+    if os.environ.get("FAKE_AGY_REFRESH_UNIFIED_TOKEN") and home:
+        tok_path = Path(home) / ".gemini" / "antigravity-cli" / "antigravity-oauth-token-unified"
+        tmp_tok = tok_path.parent / ".token-unified.refresh.tmp"
+        tmp_tok.write_text(os.environ["FAKE_AGY_REFRESH_UNIFIED_TOKEN"], encoding="utf-8")
+        os.replace(tmp_tok, tok_path)
+
+    if os.environ.get("FAKE_AGY_TOUCH_UNIFIED_SESSION") == "1" and home:
+        marker_path = (
+            Path(home) / ".gemini" / "antigravity-cli" / "antigravity-oauth-token-unified-session"
+        )
+        marker_path.parent.mkdir(parents=True, exist_ok=True)
+        marker_path.write_bytes(b"")
+
     # Optional test hook: write an ephemeral brain artifact
     if home:
         brain_dir = Path(home) / ".gemini" / "antigravity-cli" / "brain" / "conv-test"
@@ -132,12 +146,13 @@ def main() -> int:
         (brain_dir / "trace.txt").write_text("ephemeral", encoding="utf-8")
 
     if os.environ.get("FAKE_AGY_FAIL") == "1":
+        err_dur = 0 if os.environ.get("FAKE_AGY_ERROR_ZERO_DURATION") == "1" else 0.12
         envelope = {
             "conversation_id": "conv-fail",
             "status": "ERROR",
             "response": "",
             "error": "Simulated agy failure",
-            "duration_seconds": 0.12,
+            "duration_seconds": err_dur,
             "num_turns": 1,
             "usage": {"input_tokens": 10, "output_tokens": 0, "total_tokens": 10},
         }
