@@ -67,6 +67,10 @@ def test_s6_overlay_v3_layout_and_scripts() -> None:
     assert "-p 7681" in ttyd_run
     assert "-W" in ttyd_run
 
+    init_script = (S6_ROOT / "scripts" / "init-agy-agents.sh").read_text(encoding="utf-8")
+    assert "/run/s6/container_environment/AGY_LOG_LEVEL" in init_script
+    assert "> /run/s6/container_environment/LOG_LEVEL" not in init_script
+
     shell_scripts = [
         S6_ROOT / "scripts" / "init-agy-agents.sh",
         s6_rc / "agy-hub" / "run",
@@ -274,7 +278,13 @@ def test_main_log_level_env(monkeypatch: object) -> None:
         assert resolve_log_level(f"  {level.upper()}  ") == level
     assert resolve_log_level("trace") == "info"
     assert resolve_log_level("") == "info"
+    monkeypatch.delenv("AGY_LOG_LEVEL", raising=False)  # type: ignore[attr-defined]
     monkeypatch.setenv("LOG_LEVEL", "WARNING")  # type: ignore[attr-defined]
     assert resolve_log_level() == "warning"
+    monkeypatch.setenv("AGY_LOG_LEVEL", "DEBUG")  # type: ignore[attr-defined]
+    assert resolve_log_level() == "debug"
+    monkeypatch.setenv("AGY_LOG_LEVEL", "ERROR")  # type: ignore[attr-defined]
+    assert resolve_log_level() == "error"
+    monkeypatch.delenv("AGY_LOG_LEVEL", raising=False)  # type: ignore[attr-defined]
     monkeypatch.setenv("LOG_LEVEL", "bogus")  # type: ignore[attr-defined]
     assert resolve_log_level() == "info"

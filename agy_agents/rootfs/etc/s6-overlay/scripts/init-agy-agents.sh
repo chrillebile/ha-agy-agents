@@ -37,13 +37,14 @@ DEFAULT_MODEL=""
 if bashio::config.has_value 'default_model'; then
     DEFAULT_MODEL="$(bashio::config 'default_model')"
 fi
-LOG_LEVEL="$(bashio::config 'log_level' 'info')"
+AGY_LOG_LEVEL="$(bashio::config 'log_level' 'info')"
 
 mkdir -p /run/s6/container_environment
 printf '%s' "${MAX_CONCURRENT_RUNS}" > /run/s6/container_environment/MAX_CONCURRENT_RUNS
 printf '%s' "${DEFAULT_TIMEOUT_SECONDS}" > /run/s6/container_environment/DEFAULT_TIMEOUT_SECONDS
 printf '%s' "${DEFAULT_MODEL}" > /run/s6/container_environment/DEFAULT_MODEL
-printf '%s' "${LOG_LEVEL}" > /run/s6/container_environment/LOG_LEVEL
+printf '%s' "${AGY_LOG_LEVEL}" > /run/s6/container_environment/AGY_LOG_LEVEL
+rm -f /run/s6/container_environment/LOG_LEVEL
 printf '%s' "/opt/agy-venv/bin/python3" > /run/s6/container_environment/AGY_PYTHON_BIN
 printf '%s' "/usr/local/bin/agy" > /run/s6/container_environment/AGY_BIN
 printf '%s' "127.0.0.1 1 127.0.0.1 22" > /run/s6/container_environment/SSH_CONNECTION
