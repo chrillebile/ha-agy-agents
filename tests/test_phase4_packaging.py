@@ -127,6 +127,20 @@ def test_dockerfile_and_workflows() -> None:
     assert ci_wf["jobs"]["shell-and-yaml-lint"]["runs-on"] == "ubuntu-slim"
     assert ci_wf["jobs"]["dockerfile-lint"]["runs-on"] == "ubuntu-latest"
 
+    setup_python_steps = [
+        step
+        for job in ci_wf["jobs"].values()
+        for step in job.get("steps", [])
+        if str(step.get("uses", "")).startswith("actions/setup-python")
+    ]
+    assert len(setup_python_steps) == 2
+    for step in setup_python_steps:
+        step_with = step["with"]
+        assert step_with["python-version-file"] == "pyproject.toml"
+        assert "python-version" not in step_with
+        assert step_with["cache"] == "pip"
+        assert "agy_agents/requirements.txt" in step_with["cache-dependency-path"]
+
     build_wf = yaml.safe_load(
         (REPO_ROOT / ".github" / "workflows" / "build.yaml").read_text("utf-8")
     )
