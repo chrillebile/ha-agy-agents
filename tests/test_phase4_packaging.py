@@ -123,11 +123,15 @@ def test_dockerfile_and_workflows() -> None:
     assert "python-tests-and-lint" in ci_wf["jobs"]
     assert "shell-and-yaml-lint" in ci_wf["jobs"]
     assert "dockerfile-lint" in ci_wf["jobs"]
+    assert ci_wf["jobs"]["python-tests-and-lint"]["runs-on"] == "ubuntu-slim"
+    assert ci_wf["jobs"]["shell-and-yaml-lint"]["runs-on"] == "ubuntu-slim"
+    assert ci_wf["jobs"]["dockerfile-lint"]["runs-on"] == "ubuntu-latest"
 
     build_wf = yaml.safe_load(
         (REPO_ROOT / ".github" / "workflows" / "build.yaml").read_text("utf-8")
     )
     assert isinstance(build_wf, dict)
+    assert build_wf["jobs"]["build-and-push"]["runs-on"] == "ubuntu-latest"
     build_steps = build_wf["jobs"]["build-and-push"]["steps"]
     push_step = next(
         s for s in build_steps if str(s.get("uses", "")).startswith("docker/build-push-action")

@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   python-tests-and-lint:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,7 +39,7 @@ jobs:
         run: pytest -v
 
   shell-and-yaml-lint:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,6 +74,7 @@ jobs:
           '
 
   dockerfile-lint:
+    # ubuntu-latest required: hadolint/hadolint-action is a Docker container action (no Docker daemon on ubuntu-slim)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

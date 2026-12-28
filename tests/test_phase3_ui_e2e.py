@@ -35,7 +35,7 @@ def test_ingress_ui_full_e2e_flow(dual_servers: dict[str, Any]) -> None:
     page_errors: list[str] = []
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
+        browser = p.chromium.launch(headless=True, chromium_sandbox=False)
         context = browser.new_context(viewport={"width": 1280, "height": 900})
         page = context.new_page()
 

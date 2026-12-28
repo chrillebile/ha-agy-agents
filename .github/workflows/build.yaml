@@ -17,6 +17,7 @@ permissions:
 
 jobs:
   build-and-push:
+    # ubuntu-latest required: Docker Buildx + QEMU requires a Docker daemon (unavailable on ubuntu-slim)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
