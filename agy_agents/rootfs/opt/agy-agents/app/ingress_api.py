@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gzip
 import http.client
 import json
 import logging
 import uuid
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -85,12 +87,39 @@ def _proxy_ttyd_http_sync(
 ) -> tuple[int, list[tuple[str, str]], bytes]:
     conn = http.client.HTTPConnection(host, port, timeout=15)
     try:
-        forward_headers = {k: v for k, v in headers.items() if k.lower() not in HOP_BY_HOP_HEADERS}
+        forward_headers = {
+            k: v
+            for k, v in headers.items()
+            if k.lower() not in HOP_BY_HOP_HEADERS and k.lower() != "accept-encoding"
+        }
         forward_headers["Accept-Encoding"] = "identity"
         conn.request(method, path, body=body, headers=forward_headers)
         resp = conn.getresponse()
         data = resp.read()
-        resp_headers = [(k, v) for k, v in resp.getheaders() if k.lower() not in HOP_BY_HOP_HEADERS]
+        content_encoding = (resp.getheader("Content-Encoding") or "").strip().lower()
+        decompressed = False
+        if "gzip" in content_encoding and data:
+            try:
+                data = gzip.decompress(data)
+                decompressed = True
+            except OSError:
+                decompressed = False
+        elif "deflate" in content_encoding and data:
+            try:
+                data = zlib.decompress(data)
+                decompressed = True
+            except zlib.error:
+                decompressed = False
+        resp_headers = []
+        for k, v in resp.getheaders():
+            kl = k.lower()
+            if kl == "content-encoding":
+                if not decompressed and content_encoding and content_encoding != "identity":
+                    resp_headers.append((k, v))
+                continue
+            if kl in HOP_BY_HOP_HEADERS:
+                continue
+            resp_headers.append((k, v))
         return resp.status, resp_headers, data
     finally:
         conn.close()
@@ -491,6 +520,8 @@ def create_ingress_app(
                 pass
 
         async def upstream_to_client() -> None:
+            bytes_buf = bytearray()
+            text_buf: list[str] = []
             try:
                 while True:
                     chunk = await reader.read(65536)
@@ -499,9 +530,15 @@ def create_ingress_app(
                     ws_conn.receive_data(chunk)
                     for event in ws_conn.events():
                         if isinstance(event, BytesMessage):
-                            await client_ws.send_bytes(event.data)
+                            bytes_buf.extend(event.data)
+                            if event.message_finished:
+                                await client_ws.send_bytes(bytes(bytes_buf))
+                                bytes_buf.clear()
                         elif isinstance(event, TextMessage):
-                            await client_ws.send_text(event.data)
+                            text_buf.append(event.data)
+                            if event.message_finished:
+                                await client_ws.send_text("".join(text_buf))
+                                text_buf.clear()
                         elif isinstance(event, Ping):
                             writer.write(ws_conn.send(Pong(payload=event.payload)))
                             await writer.drain()

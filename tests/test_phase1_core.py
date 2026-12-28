@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json
 import os
 import stat
@@ -571,12 +572,15 @@ def test_dual_port_separation_and_ingress_ip_restriction(
 def test_ttyd_http_and_websocket_proxy(temp_env: AppConfig) -> None:
     """Verify Ingress /ttyd/ HTTP + /ttyd/ws wsproto proxy round-trip."""
     ttyd_http_port = find_free_port()
+    seen_accept_encoding: list[list[str]] = []
 
     class MockTTYDHttp(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802
-            body = b"<html>ttyd-ok</html>"
+            seen_accept_encoding.append(self.headers.get_all("Accept-Encoding") or [])
+            body = gzip.compress(b"<html>ttyd-ok</html>")
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Encoding", "gzip")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -677,9 +681,15 @@ def test_ttyd_http_and_websocket_proxy(temp_env: AppConfig) -> None:
     ).start()
 
     try:
-        with urllib.request.urlopen(f"{srv_http.base_url}/ttyd/", timeout=5) as resp:
+        req = urllib.request.Request(
+            f"{srv_http.base_url}/ttyd/",
+            headers={"Accept-Encoding": "gzip, deflate, br"},
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
             assert resp.status == 200
-            assert b"ttyd-ok" in resp.read()
+            assert resp.read() == b"<html>ttyd-ok</html>"
+            assert resp.headers.get("Content-Encoding") is None
+        assert seen_accept_encoding == [["identity"]]
 
         ws_client = websocket.create_connection(
             f"ws://{cfg_ws.ingress_host}:{cfg_ws.ingress_port}/ttyd/ws",
