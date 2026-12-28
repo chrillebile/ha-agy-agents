@@ -158,15 +158,25 @@ def test_dockerfile_and_workflows() -> None:
     assert "pull_request" in triggers
     assert build_wf["jobs"]["build-and-push"]["runs-on"] == "ubuntu-latest"
     build_steps = build_wf["jobs"]["build-and-push"]["steps"]
+    meta_step = next(
+        s for s in build_steps if str(s.get("uses", "")).startswith("docker/metadata-action")
+    )
+    assert "ghcr.io/" in meta_step["with"]["images"]
+    assert "type=ref,event=pr" in meta_step["with"]["tags"]
+    assert "steps.addon.outputs.version" in meta_step["with"]["tags"]
     login_step = next(
         s for s in build_steps if str(s.get("uses", "")).startswith("docker/login-action")
     )
-    assert "github.event_name != 'pull_request'" in str(login_step.get("if", ""))
+    login_if = str(login_step.get("if", ""))
+    assert "dependabot[bot]" in login_if
+    assert "head.repo.full_name == github.repository" in login_if
     push_step = next(
         s for s in build_steps if str(s.get("uses", "")).startswith("docker/build-push-action")
     )
     assert push_step["with"]["platforms"] == "linux/amd64,linux/arm64"
-    assert "ghcr.io/" in push_step["with"]["tags"]
+    assert push_step["with"]["tags"] == "${{ steps.meta.outputs.tags }}"
+    assert push_step["with"]["labels"] == "${{ steps.meta.outputs.labels }}"
+    assert "dependabot[bot]" in str(push_step["with"]["push"])
 
     dependabot = yaml.safe_load((REPO_ROOT / ".github" / "dependabot.yml").read_text("utf-8"))
     assert dependabot["version"] == 2
