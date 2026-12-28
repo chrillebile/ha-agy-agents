@@ -117,7 +117,7 @@ def test_dockerfile_and_workflows() -> None:
     pinned_re = re.compile(
         r"^\s*-?\s*uses:\s+[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?@[0-9a-f]{40}\s+#\s+v?\d+\.\d+\.\d+\s*$"
     )
-    for wf_name in ("ci.yaml", "build.yaml"):
+    for wf_name in ("ci.yaml", "build.yaml", "release-please.yaml"):
         wf_text = (REPO_ROOT / ".github" / "workflows" / wf_name).read_text(encoding="utf-8")
         uses_lines = [line for line in wf_text.splitlines() if re.match(r"^\s*-?\s*uses:\s+", line)]
         assert uses_lines, f"No uses: lines found in {wf_name}"
@@ -177,6 +177,73 @@ def test_dockerfile_and_workflows() -> None:
     assert push_step["with"]["tags"] == "${{ steps.meta.outputs.tags }}"
     assert push_step["with"]["labels"] == "${{ steps.meta.outputs.labels }}"
     assert "dependabot[bot]" in str(push_step["with"]["push"])
+
+    import json
+    import tomllib
+
+    rp_wf = yaml.safe_load(
+        (REPO_ROOT / ".github" / "workflows" / "release-please.yaml").read_text("utf-8")
+    )
+    assert isinstance(rp_wf, dict)
+    assert rp_wf["permissions"] == {}
+    assert rp_wf["jobs"]["release-please"]["runs-on"] == "ubuntu-slim"
+    assert rp_wf["jobs"]["release-please"]["environment"] == "release-please"
+    rp_steps = rp_wf["jobs"]["release-please"]["steps"]
+    app_token_step = next(
+        s for s in rp_steps if str(s.get("uses", "")).startswith("actions/create-github-app-token")
+    )
+    assert app_token_step["with"]["client-id"] == "${{ vars.RELEASE_PLEASE_APP_CLIENT_ID }}"
+    assert app_token_step["with"]["private-key"] == "${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY }}"
+    rp_action_step = next(
+        s for s in rp_steps if str(s.get("uses", "")).startswith("googleapis/release-please-action")
+    )
+    assert rp_action_step["with"]["token"] == "${{ steps.app-token.outputs.token }}"
+    assert rp_action_step["with"]["config-file"] == "release-please-config.json"
+    assert rp_action_step["with"]["manifest-file"] == ".release-please-manifest.json"
+
+    rp_config = json.loads((REPO_ROOT / "release-please-config.json").read_text(encoding="utf-8"))
+    assert rp_config["release-type"] == "simple"
+    root_pkg = rp_config["packages"]["."]
+    assert root_pkg["changelog-path"] == "agy_agents/CHANGELOG.md"
+    extra_paths = {entry["path"] for entry in root_pkg["extra-files"]}
+    assert extra_paths == {
+        "agy_agents/config.yaml",
+        "custom_components/agy_agents/manifest.json",
+        "pyproject.toml",
+        "agy_agents/Dockerfile",
+    }
+
+    rp_manifest = json.loads(
+        (REPO_ROOT / ".release-please-manifest.json").read_text(encoding="utf-8")
+    )
+    version = rp_manifest["."]
+    config_text = (ADDON_DIR / "config.yaml").read_text(encoding="utf-8")
+    config_data = yaml.safe_load(config_text)
+    assert config_data["version"] == version
+    version_match = re.search(r'^version:\s*["\']?([^"\'\s]+)["\']?\s*$', config_text, re.MULTILINE)
+    assert version_match and version_match.group(1) == version
+
+    manifest_data = json.loads(
+        (REPO_ROOT / "custom_components" / "agy_agents" / "manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert manifest_data["version"] == version
+
+    pyproject_text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    pyproject_data = tomllib.loads(pyproject_text)
+    assert pyproject_data["project"]["version"] == version
+
+    build_ver_match = re.search(
+        r'^ARG BUILD_VERSION="([^"]+)"$',
+        dockerfile,
+        re.MULTILINE,
+    )
+    assert build_ver_match and build_ver_match.group(1) == version
+
+    for text in (config_text, pyproject_text, dockerfile):
+        assert "x-release-please-start-version" in text
+        assert "x-release-please-end" in text
 
     dependabot = yaml.safe_load((REPO_ROOT / ".github" / "dependabot.yml").read_text("utf-8"))
     assert dependabot["version"] == 2

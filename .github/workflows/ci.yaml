@@ -80,6 +80,8 @@ jobs:
               print(f"OK YAML: {path}")
           json_files = [
               pathlib.Path("hacs.json"),
+              pathlib.Path("release-please-config.json"),
+              pathlib.Path(".release-please-manifest.json"),
               pathlib.Path("custom_components/agy_agents/manifest.json"),
               pathlib.Path("custom_components/agy_agents/strings.json"),
               pathlib.Path("custom_components/agy_agents/icons.json"),
