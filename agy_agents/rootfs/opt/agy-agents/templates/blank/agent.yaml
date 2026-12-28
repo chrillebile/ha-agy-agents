@@ -1,0 +1,27 @@
+id: blank
+name: Blank Custom Agent
+description: Minimal isolated starter agent in the restricted tier. Customize prompt, tools, and schema as needed.
+trust_tier: restricted
+enabled: false
+model: ""
+effort: low
+timeout_seconds: 120
+ephemeral: true
+tools: []
+extra_dirs: []
+permissions:
+  allow: []
+  deny: []
+  ask: []
+dedup:
+  enabled: false
+  cooldown_seconds: 600
+  keys: []
+notifications:
+  enabled: false
+  notify_targets: []
+  min_notify_severity: medium
+  suppress_false_positives: true
+  event_name: agy_agent_completed
+webhook_enabled: true
+allow_dangerous_ha: false

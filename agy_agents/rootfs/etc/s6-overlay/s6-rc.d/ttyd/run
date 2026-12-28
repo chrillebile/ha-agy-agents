@@ -1,0 +1,6 @@
+#!/command/with-contenv bashio
+# shellcheck shell=bash
+set -euo pipefail
+
+bashio::log.info "Starting internal ttyd OAuth terminal on 127.0.0.1:7681..."
+exec ttyd -i 127.0.0.1 -p 7681 -W /opt/agy-agents/bin/agy-login-shell.sh

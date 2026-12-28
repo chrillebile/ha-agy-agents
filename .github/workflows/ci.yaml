@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python-tests-and-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r agy_agents/requirements.txt pytest ruff websocket-client playwright
+          playwright install --with-deps chromium
+
+      - name: Run ruff lint and format check
+        run: |
+          ruff check .
+          ruff format --check .
+
+      - name: Run pytest suite
+        env:
+          PYTHONPATH: agy_agents/rootfs/opt/agy-agents
+        run: pytest -v
+
+  shell-and-yaml-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run shellcheck on shell and s6 scripts
+        run: |
+          shellcheck \
+            agy_agents/rootfs/etc/s6-overlay/scripts/init-agy-agents.sh \
+            agy_agents/rootfs/etc/s6-overlay/s6-rc.d/*/run \
+            agy_agents/rootfs/etc/s6-overlay/s6-rc.d/*/finish \
+            agy_agents/rootfs/opt/agy-agents/bin/agy-login-shell.sh
+
+      - name: Validate YAML configuration and templates
+        run: |
+          pip install pyyaml
+          python3 -c '
+          import glob, pathlib, yaml
+          files = [
+              pathlib.Path("repository.yaml"),
+              pathlib.Path("agy_agents/config.yaml"),
+              *[pathlib.Path(p) for p in sorted(glob.glob("agy_agents/rootfs/opt/agy-agents/templates/*/agent.yaml"))],
+          ]
+          for path in files:
+              data = yaml.safe_load(path.read_text(encoding="utf-8"))
+              assert isinstance(data, dict), f"Expected mapping in {path}"
+              print(f"OK: {path}")
+          '
+
+  dockerfile-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Lint Dockerfile with hadolint
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: agy_agents/Dockerfile

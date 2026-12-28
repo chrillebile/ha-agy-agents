@@ -1,0 +1,107 @@
+"""Dual-port FastAPI/uvicorn launcher for ha-agy-agents."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import os
+import signal
+
+import uvicorn
+
+from app.dedup import DedupCache
+from app.ha_client import HAClient
+from app.ingress_api import create_ingress_app
+from app.runner import AgentRunner
+from app.store import AgentStore, AppConfig
+from app.trigger_api import create_trigger_app
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+)
+logger = logging.getLogger("ha_agy_agents")
+
+VALID_LOG_LEVELS = frozenset({"debug", "info", "warning", "error"})
+
+
+def resolve_log_level(raw: str | None = None) -> str:
+    """Resolve LOG_LEVEL env var into a safe lowercase level name."""
+    candidate = (raw if raw is not None else os.environ.get("LOG_LEVEL", "info")).strip().lower()
+    if candidate in VALID_LOG_LEVELS:
+        return candidate
+    return "info"
+
+
+def build_apps(config: AppConfig) -> tuple[AgentStore, AgentRunner, object, object]:
+    """Initialize store, dedup cache, HA client, runner, and both FastAPI apps."""
+    store = AgentStore(config)
+    seeded = store.sync_default_templates()
+    if seeded:
+        logger.info("Seeded default templates: %s", ", ".join(seeded))
+    store.ensure_bearer_token()
+    dedup = DedupCache(store)
+    ha_client = HAClient(config)
+    runner = AgentRunner(config=config, store=store, ha_client=ha_client)
+    ingress_app = create_ingress_app(config, store, dedup, runner, ha_client)
+    trigger_app = create_trigger_app(store, dedup, runner)
+    return store, runner, ingress_app, trigger_app
+
+
+async def serve(config: AppConfig | None = None) -> None:
+    """Run Ingress UI (:8099) and Trigger API (:8120) concurrently."""
+    log_level = resolve_log_level()
+    logging.getLogger().setLevel(getattr(logging, log_level.upper()))
+    cfg = config or AppConfig.from_env()
+    _, runner, ingress_app, trigger_app = build_apps(cfg)
+
+    ingress_server = uvicorn.Server(
+        uvicorn.Config(
+            ingress_app,  # type: ignore[arg-type]
+            host=cfg.ingress_host,
+            port=cfg.ingress_port,
+            log_level=log_level,
+            proxy_headers=True,
+            forwarded_allow_ips="*",
+            ws="wsproto",
+        )
+    )
+    trigger_server = uvicorn.Server(
+        uvicorn.Config(
+            trigger_app,  # type: ignore[arg-type]
+            host=cfg.trigger_host,
+            port=cfg.trigger_port,
+            log_level=log_level,
+            proxy_headers=False,
+        )
+    )
+
+    loop = asyncio.get_running_loop()
+
+    def _request_shutdown() -> None:
+        logger.info("Shutdown signal received; stopping servers...")
+        ingress_server.should_exit = True
+        trigger_server.should_exit = True
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        with contextlib.suppress(NotImplementedError):
+            loop.add_signal_handler(sig, _request_shutdown)
+
+    logger.info(
+        "Starting ha-agy-agents (ingress=%s:%d, trigger=%s:%d)",
+        cfg.ingress_host,
+        cfg.ingress_port,
+        cfg.trigger_host,
+        cfg.trigger_port,
+    )
+    await asyncio.gather(ingress_server.serve(), trigger_server.serve())
+    await runner.wait_for_background(timeout=10.0)
+
+
+def main() -> None:
+    asyncio.run(serve())
+
+
+if __name__ == "__main__":
+    main()

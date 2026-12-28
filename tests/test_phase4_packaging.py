@@ -1,0 +1,146 @@
+"""Phase 4 tests verifying HA Add-on packaging, s6-overlay v3.2+, CI, and docs."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+import yaml
+from app.main import resolve_log_level
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+ADDON_DIR = REPO_ROOT / "agy_agents"
+ROOTFS = ADDON_DIR / "rootfs"
+S6_ROOT = ROOTFS / "etc" / "s6-overlay"
+TOOLS_DIR = ROOTFS / "opt" / "agy-agents" / "tools"
+
+
+def test_repository_and_addon_config_yaml() -> None:
+    repo_data = yaml.safe_load((REPO_ROOT / "repository.yaml").read_text(encoding="utf-8"))
+    assert isinstance(repo_data, dict)
+    for key in ("name", "url", "maintainer"):
+        assert repo_data.get(key), f"Missing repository.yaml key: {key}"
+
+    cfg = yaml.safe_load((ADDON_DIR / "config.yaml").read_text(encoding="utf-8"))
+    assert isinstance(cfg, dict)
+    assert cfg["slug"] == "agy_agents"
+    assert {"amd64", "aarch64"}.issubset(set(cfg["arch"]))
+    assert cfg["init"] is False
+    assert cfg["ingress"] is True
+    assert cfg["ingress_port"] == 8099
+    assert cfg["ports"]["8120/tcp"] is None
+    assert cfg["watchdog"] == "http://[HOST]:8120/api/health"
+    assert cfg["backup"] == "hot"
+    assert isinstance(cfg["backup_exclude"], list)
+    assert len(cfg["backup_exclude"]) >= 1
+    assert cfg["homeassistant_api"] is True
+    assert cfg["hassio_api"] is True
+    assert set(cfg["options"].keys()) == set(cfg["schema"].keys())
+
+
+def test_s6_overlay_v3_layout_and_scripts() -> None:
+    s6_rc = S6_ROOT / "s6-rc.d"
+    bundle_contents = S6_ROOT / "user-bundles.d" / "user" / "contents.d"
+    services = ("init-agy-agents", "agy-hub", "ttyd")
+
+    for name in services:
+        assert (s6_rc / name).is_dir(), f"Missing s6-rc.d service dir: {name}"
+        assert (bundle_contents / name).is_file(), f"Missing user-bundles.d marker: {name}"
+
+    init_dir = s6_rc / "init-agy-agents"
+    assert (init_dir / "type").read_text(encoding="utf-8").strip() == "oneshot"
+    assert (init_dir / "up").read_text(
+        encoding="utf-8"
+    ).strip() == "/etc/s6-overlay/scripts/init-agy-agents.sh"
+    assert (init_dir / "dependencies.d" / "base").is_file()
+
+    for svc in ("agy-hub", "ttyd"):
+        svc_dir = s6_rc / svc
+        assert (svc_dir / "type").read_text(encoding="utf-8").strip() == "longrun"
+        assert (svc_dir / "dependencies.d" / "init-agy-agents").is_file()
+        assert (svc_dir / "run").is_file()
+        assert (svc_dir / "finish").is_file()
+
+    ttyd_run = (s6_rc / "ttyd" / "run").read_text(encoding="utf-8")
+    assert "-i 127.0.0.1" in ttyd_run
+    assert "-p 7681" in ttyd_run
+    assert "-W" in ttyd_run
+
+    shell_scripts = [
+        S6_ROOT / "scripts" / "init-agy-agents.sh",
+        s6_rc / "agy-hub" / "run",
+        s6_rc / "agy-hub" / "finish",
+        s6_rc / "ttyd" / "run",
+        s6_rc / "ttyd" / "finish",
+        ROOTFS / "opt" / "agy-agents" / "bin" / "agy-login-shell.sh",
+    ]
+    tool_scripts = sorted(TOOLS_DIR.glob("*.py"))
+    assert tool_scripts
+
+    for path in [*shell_scripts, *tool_scripts]:
+        assert path.is_file(), f"Missing script: {path}"
+        assert os.access(path, os.X_OK), f"Script not executable: {path}"
+        raw = path.read_bytes()
+        assert b"\r\n" not in raw, f"CRLF detected in {path}"
+
+    for script in shell_scripts:
+        result = subprocess.run(
+            ["bash", "-n", str(script)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, f"bash -n failed for {script}: {result.stderr}"
+
+
+def test_dockerfile_and_workflows() -> None:
+    dockerfile = (ADDON_DIR / "Dockerfile").read_text(encoding="utf-8")
+    assert "ghcr.io/home-assistant/base-debian:trixie" in dockerfile
+    assert "amd64" in dockerfile
+    assert "aarch64" in dockerfile
+    assert "/usr/local/bin/agy" in dockerfile
+    assert "ttyd" in dockerfile
+    assert "COPY rootfs /" in dockerfile
+    assert "# hadolint ignore=DL3008" in dockerfile
+    assert "AGY_CLI_DISABLE_AUTO_UPDATE" in dockerfile
+    assert "chmod a+x" in dockerfile
+
+    ci_wf = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "ci.yaml").read_text("utf-8"))
+    assert isinstance(ci_wf, dict)
+    assert "python-tests-and-lint" in ci_wf["jobs"]
+    assert "shell-and-yaml-lint" in ci_wf["jobs"]
+    assert "dockerfile-lint" in ci_wf["jobs"]
+
+    build_wf = yaml.safe_load(
+        (REPO_ROOT / ".github" / "workflows" / "build.yaml").read_text("utf-8")
+    )
+    assert isinstance(build_wf, dict)
+    build_steps = build_wf["jobs"]["build-and-push"]["steps"]
+    push_step = next(
+        s for s in build_steps if str(s.get("uses", "")).startswith("docker/build-push-action")
+    )
+    assert push_step["with"]["platforms"] == "linux/amd64,linux/arm64"
+    assert "ghcr.io/" in push_step["with"]["tags"]
+
+    docs_text = (ADDON_DIR / "DOCS.md").read_text(encoding="utf-8")
+    readme_text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    for text in (docs_text, readme_text):
+        assert "v11.1.65" in text
+        assert "View-Only" in text or "View Only" in text
+        assert "8099" in text
+        assert "8120" in text
+        assert "agy_agent_completed" in text
+        assert "rest_command" in text
+
+
+def test_main_log_level_env(monkeypatch: object) -> None:
+    for level in ("debug", "info", "warning", "error"):
+        assert resolve_log_level(level) == level
+        assert resolve_log_level(f"  {level.upper()}  ") == level
+    assert resolve_log_level("trace") == "info"
+    assert resolve_log_level("") == "info"
+    monkeypatch.setenv("LOG_LEVEL", "WARNING")  # type: ignore[attr-defined]
+    assert resolve_log_level() == "warning"
+    monkeypatch.setenv("LOG_LEVEL", "bogus")  # type: ignore[attr-defined]
+    assert resolve_log_level() == "info"

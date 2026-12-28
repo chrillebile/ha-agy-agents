@@ -1,0 +1,36 @@
+[project]
+name = "ha-agy-agents"
+version = "0.1.0"
+description = "Multi-agent Home Assistant OS Add-on powered by Google Antigravity CLI"
+requires-python = ">=3.12"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+extend-exclude = [".pytest_cache", "__pycache__", "node_modules"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "S", "ASYNC"]
+ignore = [
+    "S101",  # assert allowed in tests
+    "S104",  # binding 0.0.0.0 required inside HA container
+    "S105",  # false positives on token placeholder strings
+    "S106",
+    "S107",
+    "S310",  # urllib used with validated http/https schemes
+    "S603",  # subprocess calls use explicit argv lists (no shell=True)
+    "S607",  # agy binary resolved from PATH when configured as "agy"
+    "ASYNC109",  # timeout parameter matches stdlib subprocess/asyncio helpers
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S103", "S108", "S110", "S311", "ASYNC110", "ASYNC230", "ASYNC220"]
+"agy_agents/rootfs/opt/agy-agents/tools/unifi_readonly.py" = ["S501"]  # configurable TLS verify for self-signed UCG-Max
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

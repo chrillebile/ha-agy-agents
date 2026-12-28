@@ -1,1 +1,111 @@
-# ha-agy-agents
+# ha-agy-agents — Multi-Agent Google Antigravity Add-on for Home Assistant
+
+[![Add Repository to My Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fchrillebile%2Fha-agy-agents)
+
+Run multiple **isolated Google Antigravity (`agy` CLI) agents** directly from Home Assistant automations and webhooks using your existing Antigravity subscription (no separate `GEMINI_API_KEY` billing). Includes a built-in Home Assistant Ingress Web UI to create, edit, clone, test, and delete agents without hand-editing container files.
+
+Supports both **`amd64`** and **`aarch64`** via multi-arch GHCR images (`ghcr.io/chrillebile/ha-agy-agents`).
+
+---
+
+## Architecture & Dual-Port Security
+
+```text
+HA Admin (Browser) ──► HA Ingress (:8099, Supervisor IP only)
+                         ├── Zero-build SPA (Dashboard, Editor, Test Bench, History, Auth)
+                         ├── Agent CRUD + Write-only masked secrets (secrets.env 0600)
+                         └── HTTP/WS proxy ──► Internal ttyd (127.0.0.1:7681) for `agy login`
+
+HA / UniFi Webhook ──► Trigger API (:8120, Bearer token required, internal by default)
+                         ├── POST /api/webhooks/{id}   (sanitize + dedup + 202 async)
+                         ├── POST /api/agents/{id}/run (sync or async)
+                         └── GET  /api/health
+```
+
+| Port | Access | Capabilities |
+| :--- | :--- | :--- |
+| `8099` | HA Ingress only (`172.30.32.2`) | Full Web UI, agent management, secret updates, test runs, usage/quotas, OAuth terminal. |
+| `8120` | Internal Docker network (`null` host mapping by default), Bearer auth | Trigger-only endpoints. Cannot modify agents, read secrets, or access the terminal. |
+
+---
+
+## Trust Tiers & Built-in Starter Templates
+
+Every agent runs in its own `/data/agents/<id>/` directory with isolated `HOME`, `settings.generated.json`, `secrets.env` (`0600`), and a fail-closed `PreToolUse` hook (`pre_tool_guard.py`) — sharing only the OAuth token symlink under `/data/.auth/`. Starter templates seed once and never overwrite user modifications.
+
+| Template | Trust Tier | Purpose |
+| :--- | :--- | :--- |
+| `security` | `restricted` | Investigates **UniFi Cloud Gateway Max** IPS/IDS alerts via GET-only UniFi Network API v11.1.65 (`unifi_readonly.py`) and VirusTotal (`vt_readonly.py`). No `SUPERVISOR_TOKEN`; deterministic Python sends HA notifications/events. |
+| `camera-vision` | `ha-readonly` | Analyzes `/media` camera snapshots/clips using `--sandbox --add-dir /media` and read-only HA lookups (`ha_readonly.py`). All file writes and mutating HA calls blocked. |
+| `ha-admin` | `ha-admin` | Home Assistant engineering assistant with `/homeassistant` cwd, HA MCP (`/api/mcp`), automatic pre-edit YAML backups, and Tier-3 safety hook blocking lock/alarm/delete/restart actions unless explicitly allowed. |
+| `blank` | `restricted` | Minimal starter template for custom agents. |
+
+---
+
+## Quick Start
+
+1. **Install Add-on:** Click the **Add Repository to My Home Assistant** badge above (or add `https://github.com/chrillebile/ha-agy-agents` in **Settings → Add-ons → Add-on Store → Repositories**), then install and start **Antigravity Agents**.
+2. **Sign In Once:** Open **AGY Agents** in the sidebar → **System & Auth** → use the embedded terminal to run `agy login --no-browser` and complete Google OAuth. Verify **SIGNED IN** and quota bars.
+3. **Configure Secrets (e.g., UniFi Security Agent):** Edit **Security Analyst (UniFi IPS) → Secrets** and set `UNIFI_HOST`, `UNIFI_API_KEY` (dedicated View-Only local account, API v11.1.65), optional `UNIFI_VERIFY_SSL=false` or `UNIFI_CA_BUNDLE`, and optional `VT_API_KEY`.
+4. **Verify in Test Bench:** Open **Test Bench & Run History**, load the sample UniFi IPS alert JSON, run the test, and inspect the structured verdict JSON.
+5. **Connect Home Assistant:** Copy the Bearer token from **System & Auth** into `secrets.yaml` and wire a `rest_command` + automation (full UniFi Alarm Manager and HA guide in [agy_agents/DOCS.md](agy_agents/DOCS.md)).
+
+### Minimal Home Assistant YAML
+
+```yaml
+# configuration.yaml
+rest_command:
+  agy_security_webhook:
+    url: "http://<addon-hostname>:8120/api/webhooks/security"
+    method: POST
+    headers:
+      Authorization: !secret agy_agents_bearer # "Bearer agy_..."
+      Content-Type: application/json
+    payload: "{{ payload }}"
+
+# automations.yaml
+- alias: "Notify on High/Critical AGY Security Verdict"
+  trigger:
+    - trigger: event
+      event_type: agy_agent_completed
+  condition:
+    - condition: template
+      value_template: >-
+        {{ trigger.event.data.agent_id == 'security'
+           and trigger.event.data.severity in ['high', 'critical']
+           and not trigger.event.data.likely_false_positive }}
+  action:
+    - action: persistent_notification.create
+      data:
+        title: "Security Alert ({{ trigger.event.data.severity | upper }})"
+        message: "{{ (trigger.event.data.verdict or {}).get('summary', trigger.event.data.response_summary) }}"
+```
+
+---
+
+## Local Development & Testing
+
+### Run Tests & Linting
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r agy_agents/requirements.txt pytest ruff websocket-client playwright
+playwright install chromium
+
+ruff check . && ruff format --check .
+PYTHONPATH=agy_agents/rootfs/opt/agy-agents pytest -v
+```
+
+### Run Locally Against a Real `agy` CLI (macOS / Linux)
+
+```bash
+export DATA_DIR=/tmp/ha-agy-dev
+export AGY_BIN="$(command -v agy)"
+export INGRESS_ALLOW_ALL=true
+export INGRESS_PORT=8099
+export TRIGGER_PORT=8120
+PYTHONPATH=agy_agents/rootfs/opt/agy-agents python3 -m app.main
+```
+
+Then open `http://127.0.0.1:8099` for the Web UI and run a smoke test against the real `agy` CLI from the Test Bench (or `POST http://127.0.0.1:8120/api/agents/security/run` with the Bearer token printed in `/tmp/ha-agy-dev/bearer_token`).

@@ -1,0 +1,558 @@
+"""Ingress-only Admin API, static SPA host, and ttyd HTTP/WebSocket proxy (port 8099)."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import http.client
+import json
+import uuid
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
+from wsproto import ConnectionType, WSConnection
+from wsproto.events import (
+    AcceptConnection,
+    BytesMessage,
+    CloseConnection,
+    Ping,
+    Pong,
+    RejectConnection,
+    TextMessage,
+)
+from wsproto.events import (
+    Request as WSRequest,
+)
+
+from app.dedup import DedupCache
+from app.ha_client import HAClient
+from app.models import (
+    AgentCloneRequest,
+    AgentCreateRequest,
+    AgentUpdateRequest,
+    SecretsUpdateRequest,
+    TestRunRequest,
+    validate_agent_id,
+)
+from app.runner import AgentRunner
+from app.security import build_untrusted_prompt, sanitize_webhook_payload, summarize_input
+from app.store import AgentStore, AppConfig
+
+SUPERVISOR_INGRESS_IP = "172.30.32.2"
+LOCAL_DEV_IPS = frozenset({"127.0.0.1", "::1", "testclient"})
+UI_DIR = Path(__file__).resolve().parent / "ui"
+
+HOP_BY_HOP_HEADERS = frozenset(
+    {
+        "connection",
+        "keep-alive",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "te",
+        "trailers",
+        "transfer-encoding",
+        "upgrade",
+        "content-encoding",
+        "content-length",
+        "host",
+    }
+)
+
+
+def _is_ingress_ip_allowed(client_host: str | None, config: AppConfig) -> bool:
+    if config.ingress_allow_all:
+        return True
+    if not client_host:
+        return False
+    if config.supervisor_token:
+        return client_host == SUPERVISOR_INGRESS_IP
+    return client_host in LOCAL_DEV_IPS
+
+
+def _proxy_ttyd_http_sync(
+    host: str,
+    port: int,
+    method: str,
+    path: str,
+    headers: dict[str, str],
+    body: bytes | None,
+) -> tuple[int, list[tuple[str, str]], bytes]:
+    conn = http.client.HTTPConnection(host, port, timeout=15)
+    try:
+        forward_headers = {k: v for k, v in headers.items() if k.lower() not in HOP_BY_HOP_HEADERS}
+        forward_headers["Accept-Encoding"] = "identity"
+        conn.request(method, path, body=body, headers=forward_headers)
+        resp = conn.getresponse()
+        data = resp.read()
+        resp_headers = [(k, v) for k, v in resp.getheaders() if k.lower() not in HOP_BY_HOP_HEADERS]
+        return resp.status, resp_headers, data
+    finally:
+        conn.close()
+
+
+def _build_snippets(
+    agent_id: str, trigger_port: int, sample_payload: dict[str, Any] | None
+) -> dict[str, str]:
+    sample = json.dumps(
+        sample_payload
+        or {
+            "timestamp": "2026-12-28T12:00:00Z",
+            "src_ip": "185.220.101.42",
+            "src_port": 51422,
+            "dst_ip": "192.168.10.25",
+            "dst_port": 443,
+            "protocol": "TCP",
+            "signature": "ET INFO Potential Suspicious TLS",
+            "category": "Misc Activity",
+            "action": "alert",
+        },
+        indent=2,
+    )
+    webhook_url = f"http://<addon-hostname>:{trigger_port}/api/webhooks/{agent_id}"
+    run_url = f"http://<addon-hostname>:{trigger_port}/api/agents/{agent_id}/run"
+    curl_cmd = (
+        f"curl -X POST '{webhook_url}' \\\n"
+        f"  -H 'Authorization: Bearer YOUR_BEARER_TOKEN' \\\n"
+        f"  -H 'Content-Type: application/json' \\\n"
+        f"  -d '{json.dumps(json.loads(sample))}'"
+    )
+    ha_yaml = (
+        f"# configuration.yaml\n"
+        f"rest_command:\n"
+        f"  agy_{agent_id.replace('-', '_')}:\n"
+        f'    url: "{run_url}"\n'
+        f"    method: POST\n"
+        f"    headers:\n"
+        f"      Authorization: !secret agy_agents_bearer\n"
+        f"      Content-Type: application/json\n"
+        f"    payload: >-\n"
+        f'      {{"prompt": "{{{{ prompt }}}}", "async": true}}\n'
+    )
+    return {
+        "webhook_url": webhook_url,
+        "run_url": run_url,
+        "curl": curl_cmd,
+        "ha_yaml": ha_yaml,
+    }
+
+
+def _mask_token(token: str) -> str:
+    if len(token) <= 10:
+        return "••••••••"
+    return f"{token[:6]}••••••••{token[-4:]}"
+
+
+def create_ingress_app(
+    config: AppConfig,
+    store: AgentStore,
+    dedup: DedupCache,
+    runner: AgentRunner,
+    ha_client: HAClient,
+) -> FastAPI:
+    """Create the Ingress-only management UI, CRUD API, and ttyd proxy."""
+    app = FastAPI(title="ha-agy-agents Ingress UI", docs_url=None, redoc_url=None)
+
+    @app.middleware("http")
+    async def enforce_ingress_source(request: Request, call_next: Any) -> Response:
+        client_host = request.client.host if request.client else None
+        if not _is_ingress_ip_allowed(client_host, config):
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "Forbidden: Ingress port only accepts Supervisor proxy"},
+            )
+        return await call_next(request)
+
+    # ------------------------------------------------------------------
+    # Agents CRUD & Templates
+    # ------------------------------------------------------------------
+
+    @app.get("/api/templates")
+    async def list_templates() -> dict[str, Any]:
+        templates = [tpl.model_dump(mode="json") for tpl in store.list_templates()]
+        return {"templates": templates}
+
+    @app.get("/api/agents")
+    async def list_agents() -> dict[str, Any]:
+        agents = [a.model_dump(mode="json") for a in store.list_agents()]
+        return {"agents": agents, "stats": store.get_stats()}
+
+    @app.get("/api/agents/{agent_id}")
+    async def get_agent(agent_id: str) -> dict[str, Any]:
+        try:
+            detail = store.get_agent_detail(agent_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return detail.model_dump(mode="json")
+
+    @app.post("/api/agents", status_code=201)
+    async def create_agent(body: AgentCreateRequest) -> dict[str, Any]:
+        try:
+            detail = store.create_agent(
+                config=body.config,
+                template_id=body.template_id,
+                prompt=body.prompt,
+                mcp_config=body.mcp_config,
+                json_schema=body.json_schema,
+            )
+        except FileExistsError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except (ValueError, FileNotFoundError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return detail.model_dump(mode="json")
+
+    @app.put("/api/agents/{agent_id}")
+    async def update_agent(agent_id: str, body: AgentUpdateRequest) -> dict[str, Any]:
+        try:
+            detail = store.update_agent(
+                agent_id=agent_id,
+                config=body.config,
+                prompt=body.prompt,
+                mcp_config=body.mcp_config,
+                json_schema=body.json_schema,
+                clear_schema=body.clear_schema,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return detail.model_dump(mode="json")
+
+    @app.post("/api/agents/{agent_id}/clone", status_code=201)
+    async def clone_agent(agent_id: str, body: AgentCloneRequest) -> dict[str, Any]:
+        try:
+            detail = store.clone_agent(agent_id, body.new_id, body.new_name)
+        except FileExistsError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return detail.model_dump(mode="json")
+
+    @app.delete("/api/agents/{agent_id}")
+    async def delete_agent(agent_id: str) -> dict[str, Any]:
+        try:
+            store.delete_agent(agent_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"deleted": True, "agent_id": agent_id}
+
+    @app.put("/api/agents/{agent_id}/secrets")
+    async def update_secrets(agent_id: str, body: SecretsUpdateRequest) -> dict[str, Any]:
+        try:
+            masked = store.update_secrets(agent_id, body.set, body.delete)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"agent_id": agent_id, "secret_keys": [m.model_dump(mode="json") for m in masked]}
+
+    @app.get("/api/agents/{agent_id}/snippets")
+    async def agent_snippets(agent_id: str) -> dict[str, str]:
+        try:
+            cfg = store.get_agent_config(agent_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return _build_snippets(cfg.id, config.trigger_port, cfg.sample_payload)
+
+    # ------------------------------------------------------------------
+    # Test Bench & Run History
+    # ------------------------------------------------------------------
+
+    @app.post("/api/agents/{agent_id}/test")
+    async def test_agent(agent_id: str, body: TestRunRequest) -> dict[str, Any]:
+        try:
+            safe_id = validate_agent_id(agent_id)
+            agent = store.get_agent_config(safe_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        sanitized: dict[str, Any] | None = None
+        dedup_key: str | None = None
+        if body.mode == "webhook":
+            payload = body.payload if body.payload is not None else (agent.sample_payload or {})
+            sanitized = sanitize_webhook_payload(payload)
+            if (
+                not body.bypass_cooldown
+                and agent.dedup.enabled
+                and agent.dedup.cooldown_seconds > 0
+            ):
+                dedup_key = dedup.compute_key(sanitized, agent.dedup.keys)
+                decision = dedup.check_and_record(agent.id, dedup_key, agent.dedup.cooldown_seconds)
+                if decision.is_duplicate:
+                    run_id = uuid.uuid4().hex
+                    rec = store.create_run(
+                        run_id=run_id,
+                        agent_id=agent.id,
+                        trigger_type="test",
+                        status="DEDUPLICATED",
+                        model=agent.model,
+                        effort=agent.effort,
+                        input_summary=summarize_input(sanitized),
+                        sanitized_input=sanitized,
+                        dedup_key=dedup_key,
+                        notify_detail=(
+                            f"Test duplicate suppressed ({decision.remaining_seconds}s remaining)"
+                        ),
+                        finished=True,
+                    )
+                    return rec.model_dump(mode="json")
+            prompt = build_untrusted_prompt(sanitized)
+        else:
+            prompt = body.prompt.strip()
+            if not prompt:
+                raise HTTPException(status_code=400, detail="Prompt cannot be empty")
+
+        record = await runner.run_agent(
+            agent_id=agent.id,
+            prompt=prompt,
+            trigger_type="test",
+            sanitized_input=sanitized,
+            dry_run_notify=body.dry_run_notify,
+            dedup_key=dedup_key,
+        )
+        return record.model_dump(mode="json")
+
+    @app.get("/api/runs")
+    async def list_runs(
+        agent_id: str | None = None,
+        status_filter: str | None = None,
+        status: str | None = None,
+        trigger_type: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        runs = store.list_runs(
+            agent_id=agent_id,
+            status=status or status_filter,
+            trigger_type=trigger_type,
+            limit=limit,
+            offset=offset,
+        )
+        return {"runs": [r.model_dump(mode="json") for r in runs]}
+
+    @app.get("/api/runs/{run_id}")
+    async def get_run(run_id: str) -> dict[str, Any]:
+        rec = store.get_run(run_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail=f"Run {run_id!r} not found")
+        return rec.model_dump(mode="json")
+
+    # ------------------------------------------------------------------
+    # System & Auth
+    # ------------------------------------------------------------------
+
+    @app.get("/api/system/status")
+    async def system_status() -> dict[str, Any]:
+        auth = await runner.get_auth_status()
+        token = store.get_bearer_token()
+        return {
+            "auth": auth.model_dump(mode="json"),
+            "stats": store.get_stats(),
+            "bearer_token_masked": _mask_token(token),
+            "trigger_port": config.trigger_port,
+            "max_concurrent_runs": config.max_concurrent_runs,
+        }
+
+    @app.get("/api/system/models")
+    async def system_models() -> dict[str, Any]:
+        models = await runner.list_models()
+        return {"models": [m.model_dump(mode="json") for m in models]}
+
+    @app.get("/api/system/usage")
+    async def system_usage() -> dict[str, Any]:
+        usage = await runner.get_usage()
+        return usage.model_dump(mode="json")
+
+    @app.get("/api/system/ha/notify-targets")
+    async def ha_notify_targets() -> dict[str, Any]:
+        targets = await ha_client.list_notify_targets()
+        return {"targets": targets, "ha_configured": ha_client.configured}
+
+    @app.get("/api/system/token/reveal")
+    async def reveal_token() -> dict[str, str]:
+        return {"bearer_token": store.get_bearer_token()}
+
+    @app.post("/api/system/token/rotate")
+    async def rotate_token() -> dict[str, str]:
+        new_token = store.rotate_bearer_token()
+        return {
+            "bearer_token": new_token,
+            "bearer_token_masked": _mask_token(new_token),
+        }
+
+    # ------------------------------------------------------------------
+    # ttyd HTTP & WebSocket Proxy (under ./ttyd/)
+    # ------------------------------------------------------------------
+
+    @app.websocket("/ttyd/ws")
+    async def proxy_ttyd_ws(client_ws: WebSocket) -> None:
+        client_host = client_ws.client.host if client_ws.client else None
+        if not _is_ingress_ip_allowed(client_host, config):
+            await client_ws.close(code=1008)
+            return
+
+        scope_protos = client_ws.scope.get("subprotocols") or []
+        hdr_protos = [
+            p.strip()
+            for p in client_ws.headers.get("sec-websocket-protocol", "").split(",")
+            if p.strip()
+        ]
+        requested_protos = list(scope_protos) if scope_protos else hdr_protos
+        chosen_proto = (
+            "tty"
+            if "tty" in requested_protos
+            else (requested_protos[0] if requested_protos else None)
+        )
+
+        try:
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_connection(config.ttyd_host, config.ttyd_port),
+                timeout=5.0,
+            )
+        except OSError:
+            await client_ws.close(code=1011, reason="ttyd service unavailable")
+            return
+
+        ws_conn = WSConnection(ConnectionType.CLIENT)
+        target_path = "/ws"
+        if client_ws.url.query:
+            target_path = f"/ws?{client_ws.url.query}"
+        req_event = WSRequest(
+            host=f"{config.ttyd_host}:{config.ttyd_port}",
+            target=target_path,
+            subprotocols=[chosen_proto] if chosen_proto else [],
+        )
+        writer.write(ws_conn.send(req_event))
+        await writer.drain()
+
+        # Perform upstream HTTP 101 WebSocket handshake
+        accepted = False
+        negotiated_proto: str | None = chosen_proto
+        try:
+            while not accepted:
+                chunk = await asyncio.wait_for(reader.read(65536), timeout=5.0)
+                if not chunk:
+                    raise ConnectionError("ttyd closed during WebSocket handshake")
+                ws_conn.receive_data(chunk)
+                for event in ws_conn.events():
+                    if isinstance(event, AcceptConnection):
+                        negotiated_proto = event.subprotocol or chosen_proto
+                        accepted = True
+                    elif isinstance(event, RejectConnection):
+                        raise ConnectionError(f"ttyd rejected WebSocket: {event.status_code}")
+        except (OSError, TimeoutError, ConnectionError):
+            writer.close()
+            await client_ws.close(code=1011, reason="ttyd handshake failed")
+            return
+
+        await client_ws.accept(subprotocol=negotiated_proto)
+
+        async def client_to_upstream() -> None:
+            try:
+                while True:
+                    message = await client_ws.receive()
+                    if message["type"] == "websocket.disconnect":
+                        writer.write(ws_conn.send(CloseConnection(code=1000)))
+                        await writer.drain()
+                        break
+                    if message.get("bytes") is not None:
+                        writer.write(ws_conn.send(BytesMessage(data=message["bytes"])))
+                        await writer.drain()
+                    elif message.get("text") is not None:
+                        writer.write(ws_conn.send(TextMessage(data=message["text"])))
+                        await writer.drain()
+            except (WebSocketDisconnect, OSError, RuntimeError):
+                pass
+
+        async def upstream_to_client() -> None:
+            try:
+                while True:
+                    chunk = await reader.read(65536)
+                    if not chunk:
+                        break
+                    ws_conn.receive_data(chunk)
+                    for event in ws_conn.events():
+                        if isinstance(event, BytesMessage):
+                            await client_ws.send_bytes(event.data)
+                        elif isinstance(event, TextMessage):
+                            await client_ws.send_text(event.data)
+                        elif isinstance(event, Ping):
+                            writer.write(ws_conn.send(Pong(payload=event.payload)))
+                            await writer.drain()
+                        elif isinstance(event, CloseConnection):
+                            with contextlib.suppress(RuntimeError):
+                                await client_ws.close(code=event.code or 1000)
+                            return
+            except (WebSocketDisconnect, OSError, RuntimeError):
+                pass
+
+        t_in = asyncio.create_task(client_to_upstream())
+        t_out = asyncio.create_task(upstream_to_client())
+        done, pending = await asyncio.wait({t_in, t_out}, return_when=asyncio.FIRST_COMPLETED)
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, *done, return_exceptions=True)
+        writer.close()
+        with contextlib.suppress(OSError):
+            await writer.wait_closed()
+
+    @app.api_route("/ttyd", methods=["GET", "POST", "HEAD"])
+    @app.api_route("/ttyd/{subpath:path}", methods=["GET", "POST", "HEAD"])
+    async def proxy_ttyd_http(request: Request, subpath: str = "") -> Response:
+        target_path = f"/{subpath}" if subpath else "/"
+        if request.url.query:
+            target_path = f"{target_path}?{request.url.query}"
+        body = await request.body() if request.method == "POST" else None
+        try:
+            status_code, resp_headers, data = await asyncio.to_thread(
+                _proxy_ttyd_http_sync,
+                config.ttyd_host,
+                config.ttyd_port,
+                request.method,
+                target_path,
+                dict(request.headers),
+                body,
+            )
+        except OSError as exc:
+            return JSONResponse(
+                status_code=502,
+                content={"detail": f"ttyd service unavailable: {exc}"},
+            )
+        headers_dict = {k: v for k, v in resp_headers}
+        return Response(content=data, status_code=status_code, headers=headers_dict)
+
+    # ------------------------------------------------------------------
+    # Static zero-build SPA (relative URLs for HA Ingress compatibility)
+    # ------------------------------------------------------------------
+
+    @app.get("/")
+    async def ui_index() -> Response:
+        index_path = UI_DIR / "index.html"
+        if not index_path.is_file():
+            return JSONResponse({"status": "ok", "ui": "not installed"})
+        return FileResponse(index_path, media_type="text/html; charset=utf-8")
+
+    @app.get("/index.html")
+    async def ui_index_html() -> Response:
+        return FileResponse(UI_DIR / "index.html", media_type="text/html; charset=utf-8")
+
+    @app.get("/styles.css")
+    async def ui_styles() -> Response:
+        return FileResponse(UI_DIR / "styles.css", media_type="text/css; charset=utf-8")
+
+    @app.get("/app.js")
+    async def ui_script() -> Response:
+        return FileResponse(UI_DIR / "app.js", media_type="application/javascript; charset=utf-8")
+
+    return app

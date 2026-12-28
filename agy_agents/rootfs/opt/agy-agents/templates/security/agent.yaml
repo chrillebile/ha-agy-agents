@@ -1,0 +1,54 @@
+id: security
+name: Security Analyst (UniFi IPS)
+description: >-
+  Investigates UniFi Cloud Gateway Max IPS/IDS alerts using read-only UniFi Network
+  v11.1.65 and VirusTotal lookups. Returns a structured verdict; never mutates UniFi or HA.
+trust_tier: restricted
+enabled: true
+model: ""
+effort: medium
+timeout_seconds: 180
+ephemeral: true
+tools:
+  - unifi_readonly
+  - vt_readonly
+extra_dirs: []
+permissions:
+  allow: []
+  deny: []
+  ask: []
+dedup:
+  enabled: true
+  cooldown_seconds: 1200
+  keys:
+    - src_ip
+    - dst_ip
+    - signature
+notifications:
+  enabled: true
+  notify_targets:
+    - notify.persistent_notification
+  min_notify_severity: medium
+  suppress_false_positives: true
+  event_name: agy_agent_completed
+webhook_enabled: true
+allow_dangerous_ha: false
+sample_payload:
+  timestamp: "2026-12-28T12:15:00Z"
+  src_ip: "185.220.101.42"
+  src_port: 51422
+  dst_ip: "192.168.10.25"
+  dst_port: 443
+  protocol: "TCP"
+  signature: "ET MALWARE Observed Malicious SSL Cert (Cobalt Strike)"
+  category: "A Network Trojan was detected"
+  action: "blocked"
+  alarm:
+    name: "IPS Blocked Threat"
+    triggers:
+      - key: "intrusion"
+        device: "74ACB99F4E24"
+    conditions:
+      - condition:
+          type: "blocked"
+          source: "ips"

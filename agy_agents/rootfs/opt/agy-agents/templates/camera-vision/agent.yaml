@@ -1,0 +1,45 @@
+id: camera-vision
+name: Camera Vision Analyzer
+description: >-
+  Multimodal analyzer for camera snapshots and clips stored under /media. Runs in
+  ha-readonly tier with read-only HA state helper and zero write access.
+trust_tier: ha-readonly
+enabled: true
+model: ""
+effort: medium
+timeout_seconds: 180
+ephemeral: true
+tools:
+  - ha_readonly
+extra_dirs:
+  - /media
+permissions:
+  allow: []
+  deny: []
+  ask: []
+dedup:
+  enabled: true
+  cooldown_seconds: 300
+  keys:
+    - alarm_name
+    - device_mac
+notifications:
+  enabled: true
+  notify_targets:
+    - notify.persistent_notification
+  min_notify_severity: medium
+  suppress_false_positives: true
+  event_name: agy_agent_completed
+webhook_enabled: true
+allow_dangerous_ha: false
+sample_payload:
+  timestamp: "2026-12-28T12:20:00Z"
+  alarm:
+    name: "Front Door Person"
+    triggers:
+      - key: "person"
+        device: "D021F9A1B2C3"
+    conditions:
+      - condition:
+          type: "is"
+          source: "person"

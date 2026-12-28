@@ -1,0 +1,42 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "severity": {
+      "type": "string",
+      "enum": ["info", "low", "medium", "high", "critical"]
+    },
+    "direction": {
+      "type": "string",
+      "enum": ["inbound", "outbound", "lateral", "unknown"]
+    },
+    "likely_false_positive": {
+      "type": "boolean"
+    },
+    "internal_device": {
+      "type": "string"
+    },
+    "external_target": {
+      "type": "string"
+    },
+    "vt_summary": {
+      "type": "string"
+    },
+    "summary": {
+      "type": "string"
+    },
+    "recommended_action": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "severity",
+    "direction",
+    "likely_false_positive",
+    "internal_device",
+    "external_target",
+    "vt_summary",
+    "summary",
+    "recommended_action"
+  ]
+}
