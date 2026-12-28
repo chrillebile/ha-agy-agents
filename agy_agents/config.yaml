@@ -1,6 +1,6 @@
 name: "Antigravity Agents"
 # x-release-please-start-version
-version: "0.1.0"
+version: "0.1.1"
 # x-release-please-end
 slug: "agy_agents"
 description: "Run isolated multi-agent Google Antigravity CLI workflows from Home Assistant with a built-in Ingress Web UI"

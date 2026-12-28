@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.1.1](https://github.com/chrillebile/ha-agy-agents/compare/v0.1.0...v0.1.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **docker:** install static ttyd binary on Debian Trixie and build on PRs ([#7](https://github.com/chrillebile/ha-agy-agents/issues/7)) ([757ad45](https://github.com/chrillebile/ha-agy-agents/commit/757ad4566ce704c7e06bdcdc89cf290d08c773b2))
+
+
+### Dependencies
+
+* Update aiofiles requirement from &lt;26.0,&gt;=24.1 to &gt;=25.1.0,&lt;26.0 in /agy_agents ([#4](https://github.com/chrillebile/ha-agy-agents/issues/4)) ([86c9c3e](https://github.com/chrillebile/ha-agy-agents/commit/86c9c3eb1911b5972f06e4f570c0c808fa80d68a))
+* Update fastapi requirement from &lt;1.0,&gt;=0.115 to &gt;=0.168.4,&lt;1.0 in /agy_agents ([#3](https://github.com/chrillebile/ha-agy-agents/issues/3)) ([e4a689c](https://github.com/chrillebile/ha-agy-agents/commit/e4a689c25bf76b5a86110c97be633af6952bac37))
+* Update pydantic requirement from &lt;3.0,&gt;=2.9 to &gt;=2.14.4,&lt;3.0 in /agy_agents ([#2](https://github.com/chrillebile/ha-agy-agents/issues/2)) ([36776a7](https://github.com/chrillebile/ha-agy-agents/commit/36776a7074f3a13697bb24863d32d2c8c0478dda))
+* Update uvicorn requirement from &lt;1.0,&gt;=0.30 to &gt;=0.58.0,&lt;1.0 in /agy_agents ([#6](https://github.com/chrillebile/ha-agy-agents/issues/6)) ([d4bcc0b](https://github.com/chrillebile/ha-agy-agents/commit/d4bcc0bbb3e6b44994ad7bea2ead594e4462aac0))
+* Update wsproto requirement from &lt;2.0,&gt;=1.2 to &gt;=1.3.2,&lt;2.0 in /agy_agents ([#5](https://github.com/chrillebile/ha-agy-agents/issues/5)) ([f4acc35](https://github.com/chrillebile/ha-agy-agents/commit/f4acc358690382c10d0642d87c942471e1a90abb))
+
 ## 0.1.0
 
 - Initial release of Antigravity Agents Home Assistant OS Add-on (`amd64` + `aarch64`).
