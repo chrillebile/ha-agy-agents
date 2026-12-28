@@ -187,6 +187,7 @@ def test_dockerfile_and_workflows() -> None:
     assert isinstance(rp_wf, dict)
     assert rp_wf["permissions"] == {}
     assert rp_wf["jobs"]["release-please"]["runs-on"] == "ubuntu-slim"
+    assert rp_wf["jobs"]["release-please"]["environment"] == "release-please"
     rp_steps = rp_wf["jobs"]["release-please"]["steps"]
     app_token_step = next(
         s for s in rp_steps if str(s.get("uses", "")).startswith("actions/create-github-app-token")
