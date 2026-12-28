@@ -6,6 +6,7 @@ ARG BUILD_ARCH
 ARG BUILD_VERSION="0.1.0"
 ARG TARGETARCH
 ARG HA_CLI_VERSION="6.2.0"
+ARG TTYD_VERSION="1.7.7"
 
 LABEL \
     io.hass.version="${BUILD_VERSION}" \
@@ -36,7 +37,6 @@ RUN apt-get update \
         procps \
         python3 \
         python3-venv \
-        ttyd \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt /tmp/requirements.txt
@@ -57,16 +57,36 @@ RUN ARCH_RAW="${BUILD_ARCH:-${TARGETARCH:-amd64}}" \
         -o /usr/local/bin/ha \
     && chmod 0755 /usr/local/bin/ha
 
+# Install static ttyd binary (Debian Trixie does not ship a ttyd apt package)
+RUN ARCH_RAW="${BUILD_ARCH:-${TARGETARCH:-amd64}}" \
+    && case "${ARCH_RAW}" in \
+        amd64|x86_64) TTYD_ARCH="x86_64" ;; \
+        aarch64|arm64) TTYD_ARCH="aarch64" ;; \
+        *) echo "Unsupported architecture: ${ARCH_RAW}" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors \
+        "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.${TTYD_ARCH}" \
+        -o "/tmp/ttyd.${TTYD_ARCH}" \
+    && curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors \
+        "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/SHA256SUMS" \
+        -o /tmp/ttyd.SHA256SUMS \
+    && EXPECTED_SHA256="$(awk -v f="ttyd.${TTYD_ARCH}" '$2 == f {print $1}' /tmp/ttyd.SHA256SUMS)" \
+    && test -n "${EXPECTED_SHA256}" \
+    && printf '%s  %s\n' "${EXPECTED_SHA256}" "/tmp/ttyd.${TTYD_ARCH}" | sha256sum -c - \
+    && mv "/tmp/ttyd.${TTYD_ARCH}" /usr/local/bin/ttyd \
+    && chmod 0755 /usr/local/bin/ttyd \
+    && rm -f /tmp/ttyd.SHA256SUMS
+
 # Install Google Antigravity CLI (agy) system-wide so isolated agent HOME dirs find it on PATH
 RUN export HOME="/tmp/agy-install-home" \
     && mkdir -p "${HOME}" \
-    && curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors \
+    && curl -fsSL --compressed --retry 5 --retry-delay 2 --retry-all-errors \
         https://antigravity.google/cli/install.sh \
-        | bash -s -- --skip-path --skip-aliases \
+        | bash \
     && if [ -x "${HOME}/.local/bin/agy" ]; then \
-        mv "${HOME}/.local/bin/agy" /usr/local/bin/agy; \
+        cp -L "${HOME}/.local/bin/agy" /usr/local/bin/agy; \
     elif command -v agy >/dev/null 2>&1; then \
-        cp "$(command -v agy)" /usr/local/bin/agy; \
+        cp -L "$(command -v agy)" /usr/local/bin/agy; \
     else \
         echo "agy binary not found after installer" >&2; exit 1; \
     fi \

@@ -100,7 +100,13 @@ def test_dockerfile_and_workflows() -> None:
     assert "amd64" in dockerfile
     assert "aarch64" in dockerfile
     assert "/usr/local/bin/agy" in dockerfile
-    assert "ttyd" in dockerfile
+    assert "tsl0922/ttyd/releases/download" in dockerfile
+    assert "SHA256SUMS" in dockerfile
+    assert "/usr/local/bin/ttyd" in dockerfile
+    assert "--compressed" in dockerfile
+    apt_start = dockerfile.index("apt-get install")
+    apt_end = dockerfile.index("rm -rf /var/lib/apt/lists/*", apt_start)
+    assert "ttyd" not in dockerfile[apt_start:apt_end]
     assert "COPY rootfs /" in dockerfile
     assert "# hadolint ignore=DL3008" in dockerfile
     assert "AGY_CLI_DISABLE_AUTO_UPDATE" in dockerfile
@@ -147,8 +153,15 @@ def test_dockerfile_and_workflows() -> None:
         (REPO_ROOT / ".github" / "workflows" / "build.yaml").read_text("utf-8")
     )
     assert isinstance(build_wf, dict)
+    triggers = build_wf.get(True) or build_wf.get("on")
+    assert isinstance(triggers, dict)
+    assert "pull_request" in triggers
     assert build_wf["jobs"]["build-and-push"]["runs-on"] == "ubuntu-latest"
     build_steps = build_wf["jobs"]["build-and-push"]["steps"]
+    login_step = next(
+        s for s in build_steps if str(s.get("uses", "")).startswith("docker/login-action")
+    )
+    assert "github.event_name != 'pull_request'" in str(login_step.get("if", ""))
     push_step = next(
         s for s in build_steps if str(s.get("uses", "")).startswith("docker/build-push-action")
     )
