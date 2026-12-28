@@ -109,7 +109,7 @@ def test_dockerfile_and_workflows() -> None:
     import re
 
     pinned_re = re.compile(
-        r"^\s*-?\s*uses:\s+[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}\s+#\s+v\d+\.\d+\.\d+\s*$"
+        r"^\s*-?\s*uses:\s+[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?@[0-9a-f]{40}\s+#\s+v?\d+\.\d+\.\d+\s*$"
     )
     for wf_name in ("ci.yaml", "build.yaml"):
         wf_text = (REPO_ROOT / ".github" / "workflows" / wf_name).read_text(encoding="utf-8")
@@ -123,9 +123,11 @@ def test_dockerfile_and_workflows() -> None:
     assert "python-tests-and-lint" in ci_wf["jobs"]
     assert "shell-and-yaml-lint" in ci_wf["jobs"]
     assert "dockerfile-lint" in ci_wf["jobs"]
+    assert "hassfest" in ci_wf["jobs"]
     assert ci_wf["jobs"]["python-tests-and-lint"]["runs-on"] == "ubuntu-slim"
     assert ci_wf["jobs"]["shell-and-yaml-lint"]["runs-on"] == "ubuntu-slim"
     assert ci_wf["jobs"]["dockerfile-lint"]["runs-on"] == "ubuntu-latest"
+    assert ci_wf["jobs"]["hassfest"]["runs-on"] == "ubuntu-latest"
 
     setup_python_steps = [
         step

@@ -98,6 +98,14 @@ class AgentRunner:
         self._semaphore = asyncio.Semaphore(config.max_concurrent_runs)
         self._auth_sync_lock = asyncio.Lock()
         self._background_tasks: set[asyncio.Task[Any]] = set()
+        self._active_runs = 0
+        self._status_cache_lock = asyncio.Lock()
+        self._status_cache: tuple[float, AuthStatus, UsageReport] | None = None
+
+    @property
+    def active_runs(self) -> int:
+        """Number of `agy` subprocess runs currently holding a semaphore slot."""
+        return self._active_runs
 
     def build_agy_command(
         self,
@@ -172,6 +180,7 @@ class AgentRunner:
         sanitized_input: dict[str, Any] | None = None,
         dry_run_notify: bool = False,
         dedup_key: str | None = None,
+        timeout_override: int | None = None,
     ) -> asyncio.Task[RunRecord]:
         """Track an async background execution so shutdown/tests can await or inspect it."""
         task = asyncio.create_task(
@@ -183,6 +192,7 @@ class AgentRunner:
                 dry_run_notify=dry_run_notify,
                 run_id=run_id,
                 dedup_key=dedup_key,
+                timeout_override=timeout_override,
             )
         )
         self._background_tasks.add(task)
@@ -203,11 +213,17 @@ class AgentRunner:
         dry_run_notify: bool = False,
         run_id: str | None = None,
         dedup_key: str | None = None,
+        timeout_override: int | None = None,
     ) -> RunRecord:
         """Execute an isolated headless `agy -p` run and persist results + notifications."""
         agent = self.store.get_agent_config(agent_id)
         if not agent.enabled and trigger_type != "test":
             raise RuntimeError(f"Agent {agent_id!r} is disabled")
+
+        effective_agent = agent
+        if timeout_override is not None:
+            clamped = max(15, min(900, int(timeout_override)))
+            effective_agent = agent.model_copy(update={"timeout_seconds": clamped})
 
         rid = run_id or uuid.uuid4().hex
         existing = self.store.get_run(rid)
@@ -225,6 +241,7 @@ class AgentRunner:
             )
 
         async with self._semaphore:
+            self._active_runs += 1
             started_iso = utc_now_iso()
             t0 = time.monotonic()
             self.store.update_run(rid, status="RUNNING", started_at=started_iso)
@@ -237,9 +254,9 @@ class AgentRunner:
             duration = 0.0
 
             try:
-                runtime = prepare_agent_runtime(agent, self.store)
+                runtime = prepare_agent_runtime(effective_agent, self.store)
                 cmd = self.build_agy_command(
-                    agent=agent,
+                    agent=effective_agent,
                     prompt=prompt,
                     settings_path=runtime.settings_path,
                     schema_path=runtime.schema_path,
@@ -251,7 +268,7 @@ class AgentRunner:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
-                hard_timeout = agent.timeout_seconds + 15
+                hard_timeout = effective_agent.timeout_seconds + 15
                 try:
                     stdout_b, stderr_b = await asyncio.wait_for(
                         proc.communicate(), timeout=hard_timeout
@@ -315,6 +332,7 @@ class AgentRunner:
                 status = "ERROR"
                 error_msg = str(exc)
             finally:
+                self._active_runs = max(0, self._active_runs - 1)
                 if runtime is not None:
                     with contextlib.suppress(OSError):
                         await self._sync_back_oauth_token(runtime.home_dir)
@@ -509,6 +527,50 @@ class AgentRunner:
                 )
             )
         return UsageReport(available=True, items=items, raw=raw)
+
+    async def get_cached_integration_status(
+        self,
+        *,
+        refresh: bool = False,
+        ttl_seconds: float = 60.0,
+    ) -> dict[str, Any]:
+        """Return read-only hub status with TTL-cached auth/usage CLI checks."""
+        async with self._status_cache_lock:
+            now = time.monotonic()
+            if (
+                not refresh
+                and self._status_cache is not None
+                and (now - self._status_cache[0]) < ttl_seconds
+            ):
+                _, auth, usage = self._status_cache
+            else:
+                auth, usage = await asyncio.gather(self.get_auth_status(), self.get_usage())
+                self._status_cache = (time.monotonic(), auth, usage)
+
+        pcts = [
+            float(item.remaining_percent)
+            for item in usage.items
+            if item.remaining_percent is not None
+        ]
+        min_pct = min(pcts) if pcts else None
+        agents = self.store.list_agents()
+        return {
+            "status": "ok",
+            "authenticated": auth.authenticated,
+            "auth_detail": auth.detail,
+            "agy_available": auth.agy_available,
+            "agy_version": auth.agy_version,
+            "active_runs": self.active_runs,
+            "max_concurrent_runs": self.config.max_concurrent_runs,
+            "agent_count": len(agents),
+            "enabled_agent_count": sum(1 for a in agents if a.config.enabled),
+            "quota": {
+                "available": usage.available,
+                "min_remaining_percent": min_pct,
+                "error": usage.error,
+                "items": [item.model_dump(mode="json") for item in usage.items],
+            },
+        }
 
 
 def schema_path_has_obj(path: Path | None) -> bool:

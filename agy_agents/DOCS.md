@@ -179,11 +179,24 @@ Event payload fields emitted on `agy_agent_completed`:
 
 ---
 
+## Companion Home Assistant Integration (`custom_components/agy_agents`)
+
+For native device pickers, dashboard sensors, HA Assist chat (`conversation.*`), and `response_variable` actions without hand-editing `rest_command` YAML:
+
+1. Install the integration from this same repository via **Settings → Marketplace** (or HACS on HA < 2026.11), or copy `custom_components/agy_agents/` into `/config/custom_components/agy_agents` and restart Home Assistant.
+2. Add **Antigravity Agents** under **Settings → Devices & Services**, entering `http://<addon-hostname>:8120` and your Bearer token from **System & Auth**.
+3. Use:
+   - **Entities:** Hub auth connectivity binary sensor, active runs, agent count, quota remaining %, `select` active agent picker, and per-agent `last_status`, `last_severity` (with `summary` and full `verdict` JSON attributes), and `last_run` timestamp sensors.
+   - **Assist Chat:** Select any individual agent entity or the Hub **Active agent** conversation entity directly inside HA Assist / Voice Pipelines.
+   - **Actions:** `agy_agents.run` (supports `response_variable`), `agy_agents.webhook`, and `agy_agents.refresh_agents`.
+
+---
+
 ## Security Architecture & Trust Tiers
 
 ### Dual-Port Separation
 - **Port `8099` (Ingress only):** Accepts connections solely from the Home Assistant Supervisor Ingress proxy (`172.30.32.2`). Hosts the Web UI, CRUD API, write-only secrets endpoint, Test Bench, and `ttyd` proxy.
-- **Port `8120` (Trigger only):** Requires a valid constant-time-verified Bearer token (`0600` at `/data/bearer_token`). Cannot list/edit/delete agents, read secrets, or access the terminal.
+- **Port `8120` (Trigger & read-only integration API):** Requires a valid constant-time-verified Bearer token (`0600` at `/data/bearer_token`). Exposes trigger endpoints (`POST /api/agents/{id}/run`, `POST /api/webhooks/{id}`) and strictly read-only integration discovery routes (`GET /api/integration/agents`, `GET /api/integration/status`) — never exposes secrets, prompts, edits, deletes, or the terminal.
 
 ### Per-Agent Isolation & Trust Tiers
 

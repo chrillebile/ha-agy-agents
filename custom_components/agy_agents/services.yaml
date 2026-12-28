@@ -1,0 +1,62 @@
+run:
+  fields:
+    agent_device:
+      required: false
+      selector:
+        device:
+          filter:
+            - integration: agy_agents
+              model: Antigravity Agent
+    agent_id:
+      required: false
+      example: security
+      selector:
+        text:
+    prompt:
+      required: true
+      example: Summarize the latest UniFi IPS alert and recommend next steps.
+      selector:
+        text:
+          multiline: true
+    async:
+      required: false
+      default: false
+      selector:
+        boolean:
+    dry_run_notify:
+      required: false
+      default: false
+      selector:
+        boolean:
+    timeout:
+      required: false
+      example: 180
+      selector:
+        number:
+          min: 15
+          max: 900
+          step: 5
+          mode: box
+          unit_of_measurement: s
+
+webhook:
+  fields:
+    agent_device:
+      required: false
+      selector:
+        device:
+          filter:
+            - integration: agy_agents
+              model: Antigravity Agent
+    agent_id:
+      required: false
+      example: security
+      selector:
+        text:
+    payload:
+      required: true
+      example: '{"src_ip": "185.220.101.42", "dst_ip": "192.168.10.25", "signature": "ET INFO Tor Exit"}'
+      selector:
+        object:
+
+refresh_agents:

@@ -83,6 +83,22 @@ rest_command:
 
 ---
 
+## Companion Home Assistant Integration (Optional)
+
+This repository also ships a zero-dependency Home Assistant custom integration at `custom_components/agy_agents/` (with `hacs.json` for HA **Settings → Marketplace** / HACS):
+
+1. **Install:** Add `https://github.com/chrillebile/ha-agy-agents` in **Settings → Marketplace → Add from link** (or HACS on HA < 2026.11), or copy `custom_components/agy_agents/` into `/config/custom_components/agy_agents` and restart HA.
+2. **Configure:** Go to **Settings → Devices & Services → Add Integration → Antigravity Agents**, then enter `http://<addon-hostname>:8120` and the Bearer token from **System & Auth** in the Ingress UI.
+3. **What you get:**
+   - **Hub & Per-Agent Devices:** Automatically synced when you add, edit, or delete agents in Ingress (stale devices pruned automatically).
+   - **Entities:** Auth connectivity binary sensor, active runs / agent count / quota remaining % sensors, per-agent last status / severity (with `verdict` + `summary` attributes) / last run timestamp sensors, and `select.antigravity_hub_active_agent` to switch the active agent from dashboards.
+   - **Native Assist Chat (`conversation.*`):** One `ConversationEntity` per agent plus an **Active agent** router entity selectable inside HA Assist / Voice Pipelines.
+   - **Native Actions (with `response_variable`):** `agy_agents.run` (pick `agent_device`, pass `agent_id`, or fall back to the active selector), `agy_agents.webhook`, and `agy_agents.refresh_agents`.
+
+The integration talks strictly to Bearer-authenticated `:8120` using two read-only discovery routes (`GET /api/integration/agents` and `GET /api/integration/status`) that never expose secrets, prompts, or admin write controls.
+
+---
+
 ## Local Development & Testing
 
 ### Run Tests & Linting
@@ -94,7 +110,7 @@ pip install -r agy_agents/requirements.txt pytest ruff websocket-client playwrig
 playwright install chromium
 
 ruff check . && ruff format --check .
-PYTHONPATH=agy_agents/rootfs/opt/agy-agents pytest -v
+PYTHONPATH=.:agy_agents/rootfs/opt/agy-agents pytest -v
 ```
 
 ### Run Locally Against a Real `agy` CLI (macOS / Linux)

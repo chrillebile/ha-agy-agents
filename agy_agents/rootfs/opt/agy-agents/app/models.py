@@ -205,6 +205,7 @@ class RunRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=32000)
     run_async: bool = Field(default=False, alias="async")
     dry_run_notify: bool = False
+    timeout_seconds: int | None = Field(default=None, ge=15, le=900)
 
     model_config = {"populate_by_name": True}
 

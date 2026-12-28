@@ -39,7 +39,7 @@ jobs:
 
       - name: Run pytest suite
         env:
-          PYTHONPATH: agy_agents/rootfs/opt/agy-agents
+          PYTHONPATH: .:agy_agents/rootfs/opt/agy-agents
         run: pytest -v
 
   shell-and-yaml-lint:
@@ -63,20 +63,32 @@ jobs:
             agy_agents/rootfs/etc/s6-overlay/s6-rc.d/*/finish \
             agy_agents/rootfs/opt/agy-agents/bin/agy-login-shell.sh
 
-      - name: Validate YAML configuration and templates
+      - name: Validate YAML and JSON configuration files
         run: |
           pip install pyyaml
           python3 -c '
-          import glob, pathlib, yaml
-          files = [
+          import glob, json, pathlib, yaml
+          yaml_files = [
               pathlib.Path("repository.yaml"),
               pathlib.Path("agy_agents/config.yaml"),
+              pathlib.Path("custom_components/agy_agents/services.yaml"),
               *[pathlib.Path(p) for p in sorted(glob.glob("agy_agents/rootfs/opt/agy-agents/templates/*/agent.yaml"))],
           ]
-          for path in files:
+          for path in yaml_files:
               data = yaml.safe_load(path.read_text(encoding="utf-8"))
               assert isinstance(data, dict), f"Expected mapping in {path}"
-              print(f"OK: {path}")
+              print(f"OK YAML: {path}")
+          json_files = [
+              pathlib.Path("hacs.json"),
+              pathlib.Path("custom_components/agy_agents/manifest.json"),
+              pathlib.Path("custom_components/agy_agents/strings.json"),
+              pathlib.Path("custom_components/agy_agents/icons.json"),
+              pathlib.Path("custom_components/agy_agents/translations/en.json"),
+          ]
+          for path in json_files:
+              data = json.loads(path.read_text(encoding="utf-8"))
+              assert isinstance(data, dict), f"Expected object in {path}"
+              print(f"OK JSON: {path}")
           '
 
   dockerfile-lint:
@@ -90,3 +102,13 @@ jobs:
         uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
           dockerfile: agy_agents/Dockerfile
+
+  hassfest:
+    # ubuntu-latest required: home-assistant/actions/hassfest runs via Docker (unavailable on ubuntu-slim)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Validate custom integration with hassfest
+        uses: home-assistant/actions/hassfest@07f46fd2e19967768b5fd3000f91f857452b767c # 2026.11.0
