@@ -18,6 +18,8 @@ LABEL \
     org.opencontainers.image.description="Isolated multi-agent Google Antigravity CLI add-on for Home Assistant" \
     org.opencontainers.image.source="https://github.com/chrillebile/ha-agy-agents"
 
+# Boolean flag (not a secret); substring "TOKEN" triggers hadolint DL3064
+# hadolint ignore=DL3064
 ENV \
     LANG="C.UTF-8" \
     LC_ALL="C.UTF-8" \
