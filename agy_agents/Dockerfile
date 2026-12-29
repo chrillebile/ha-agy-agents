@@ -107,6 +107,7 @@ RUN chmod a+x \
     /etc/s6-overlay/s6-rc.d/ttyd/run \
     /etc/s6-overlay/s6-rc.d/ttyd/finish \
     /opt/agy-agents/bin/agy-login-shell.sh \
+    /opt/agy-agents/bin/hai-mcp \
     /opt/agy-agents/tools/*.py
 
 WORKDIR /opt/agy-agents

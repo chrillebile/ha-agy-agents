@@ -209,7 +209,7 @@ def create_trigger_app(
                     },
                 )
 
-        prompt = build_untrusted_prompt(sanitized)
+        prompt = build_untrusted_prompt(sanitized, agent=agent)
         run_id = uuid.uuid4().hex
         store.create_run(
             run_id=run_id,

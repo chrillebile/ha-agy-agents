@@ -1,5 +1,16 @@
 {
   "mcpServers": {
+    "hai-mcp": {
+      "command": "${AGY_OPT_DIR}/bin/hai-mcp",
+      "args": [],
+      "env": {
+        "SUPERVISOR_TOKEN": "${SUPERVISOR_TOKEN}",
+        "HA_API_URL": "${HA_API_URL}",
+        "AGY_BACKUP_DIR": "${AGY_BACKUP_DIR}",
+        "AGY_AGENT_WORKSPACE": "${AGY_AGENT_WORKSPACE}",
+        "AGY_PYTHON_BIN": "${AGY_PYTHON_BIN}"
+      }
+    },
     "home_assistant": {
       "serverUrl": "http://supervisor/core/api/mcp",
       "headers": {

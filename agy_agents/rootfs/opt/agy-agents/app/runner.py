@@ -217,7 +217,11 @@ class AgentRunner:
                         os.symlink(str(canonical), str(link_path))
 
     @staticmethod
-    def _cleanup_ephemeral(agent_home: Path, tmp_dir: Path) -> None:
+    def _cleanup_ephemeral(
+        agent_home: Path,
+        tmp_dir: Path,
+        workspace_dir: Path | None = None,
+    ) -> None:
         brain_dir = agent_home / ".gemini" / "antigravity-cli" / "brain"
         if brain_dir.exists():
             shutil.rmtree(brain_dir, ignore_errors=True)
@@ -228,6 +232,10 @@ class AgentRunner:
                 else:
                     with contextlib.suppress(OSError):
                         child.unlink()
+        if workspace_dir is not None:
+            snapshots_dir = workspace_dir / ".snapshots"
+            if snapshots_dir.exists():
+                shutil.rmtree(snapshots_dir, ignore_errors=True)
 
     def schedule_background_run(
         self,
@@ -396,7 +404,11 @@ class AgentRunner:
                     with contextlib.suppress(OSError):
                         await self._sync_back_oauth_token(runtime.home_dir)
                     if agent.ephemeral:
-                        self._cleanup_ephemeral(runtime.home_dir, runtime.agent_dir / "tmp")
+                        self._cleanup_ephemeral(
+                            runtime.home_dir,
+                            runtime.agent_dir / "tmp",
+                            workspace_dir=runtime.agent_dir / "workspace",
+                        )
 
             updated = self.store.update_run(
                 rid,

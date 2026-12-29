@@ -29,12 +29,47 @@ WRITE_TOOLS = frozenset(
     }
 )
 READ_TOOLS = frozenset({"read_file", "view_file", "view_file_outline", "view_code_item"})
+LIST_TOOLS = frozenset({"list_dir", "find_by_name", "ls", "glob"})
 COMMAND_TOOLS = frozenset({"run_command"})
 MCP_TOOLS = frozenset({"call_mcp_tool"})
 INTERNAL_CONTROL_TOOLS = frozenset({"finish", "update_focus", "update_steps"})
 
 SHELL_META_RE = re.compile(r"[;&|`$><\r\n]")
 PATH_ARG_KEYS = ("Path", "AbsolutePath", "TargetFile", "path", "file_path")
+LIST_PATH_ARG_KEYS = (
+    "DirectoryPath",
+    "SearchDirectory",
+    "Path",
+    "AbsolutePath",
+    "path",
+    "dir",
+    "directory",
+)
+
+DANGEROUS_HA_DELETE_TOOLS = frozenset(
+    {"delete_automation", "delete_script", "delete_scene", "ha_delete_automation"}
+)
+DANGEROUS_HA_DOMAINS = frozenset({"lock", "alarm_control_panel"})
+DANGEROUS_HA_SERVICES = frozenset(
+    {
+        ("homeassistant", "restart"),
+        ("homeassistant", "stop"),
+        ("hassio", "host_reboot"),
+        ("hassio", "host_shutdown"),
+        ("hassio", "addon_uninstall"),
+        ("hassio", "restore_full"),
+        ("hassio", "restore_partial"),
+    }
+)
+SECURITY_COVER_SERVICES = frozenset({"open_cover", "close_cover", "toggle", "set_cover_position"})
+SECURITY_COVER_KEYWORDS = (
+    "garage",
+    "gate",
+    "entry",
+    "front_door",
+    "back_door",
+    "carport",
+)
 
 DANGEROUS_HA_PATTERNS = (
     re.compile(r"\block[./]unlock\b", re.IGNORECASE),
@@ -55,6 +90,92 @@ DANGEROUS_CMD_PATTERNS = (
     re.compile(r"\b(reboot|shutdown|poweroff|halt)\b", re.IGNORECASE),
     re.compile(r"\brm\b.*\b(automations|scripts|scenes|configuration)\.ya?ml\b", re.IGNORECASE),
 )
+
+
+def _is_mcp_tool(tool_name: str) -> bool:
+    lower = tool_name.lower()
+    return (
+        tool_name in MCP_TOOLS
+        or lower.startswith(("mcp_", "ha_", "hai-mcp", "hai_mcp", "home_assistant"))
+        or "/" in tool_name
+        or ":" in tool_name
+    )
+
+
+def _extract_entity_ids(payload: dict[str, Any]) -> list[str]:
+    found: list[str] = []
+    containers: list[dict[str, Any]] = []
+    queue: list[dict[str, Any]] = [payload]
+    while queue:
+        cur = queue.pop(0)
+        containers.append(cur)
+        for sub_key in ("service_data", "target", "data", "payload"):
+            sub = cur.get(sub_key)
+            if isinstance(sub, dict):
+                queue.append(sub)
+    for container in containers:
+        raw = container.get("entity_id")
+        if isinstance(raw, str) and raw.strip():
+            found.append(raw.strip().lower())
+        elif isinstance(raw, list):
+            for item in raw:
+                if isinstance(item, str) and item.strip():
+                    found.append(item.strip().lower())
+    return found
+
+
+def _check_dangerous_ha_tool(tool_name: str, args: dict[str, Any]) -> str | None:
+    eff_name = tool_name.strip()
+    eff_args: dict[str, Any] = args
+
+    if eff_name in MCP_TOOLS:
+        inner_name = args.get("ToolName") or args.get("tool_name")
+        if isinstance(inner_name, str) and inner_name.strip():
+            eff_name = inner_name.strip()
+        raw_inner_args = args.get("Arguments")
+        if isinstance(raw_inner_args, dict):
+            eff_args = raw_inner_args
+        elif isinstance(raw_inner_args, str) and raw_inner_args.strip():
+            try:
+                parsed = json.loads(raw_inner_args)
+                if isinstance(parsed, dict):
+                    eff_args = parsed
+            except ValueError:
+                pass
+
+    lower_name = eff_name.lower()
+    short_name = lower_name.rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+    if short_name in DANGEROUS_HA_DELETE_TOOLS or any(
+        short_name.endswith(f"_{d}") for d in DANGEROUS_HA_DELETE_TOOLS
+    ):
+        return f"Tier-3 safety guard blocked destructive tool {eff_name!r}"
+
+    payload_dict = eff_args.get("payload") if isinstance(eff_args.get("payload"), dict) else {}
+    msg_type = str(eff_args.get("msg_type") or "").strip().lower()
+    if (short_name == "ha_ws_command" or msg_type) and msg_type == "supervisor/api":
+        serialized_payload = json.dumps(payload_dict).lower()
+        for kw in ("reboot", "shutdown", "restart", "stop", "uninstall", "restore"):
+            if kw in serialized_payload:
+                return f"Tier-3 safety guard blocked supervisor/api action mentioning {kw!r}"
+
+    domain = str(eff_args.get("domain") or payload_dict.get("domain") or "").strip().lower()
+    service = str(eff_args.get("service") or payload_dict.get("service") or "").strip().lower()
+    if "." in service and not domain:
+        domain, service = service.split(".", 1)
+    if domain in DANGEROUS_HA_DOMAINS:
+        return f"Tier-3 safety guard blocked {domain}.{service or '*'} call"
+    if (domain, service) in DANGEROUS_HA_SERVICES:
+        return f"Tier-3 safety guard blocked {domain}.{service} call"
+    if domain == "cover" and service in SECURITY_COVER_SERVICES:
+        for entity_id in _extract_entity_ids(eff_args):
+            if any(kw in entity_id for kw in SECURITY_COVER_KEYWORDS):
+                return f"Tier-3 safety guard blocked security cover {service} on {entity_id!r}"
+
+    combined = json.dumps(args) + " " + tool_name
+    for pat in DANGEROUS_HA_PATTERNS:
+        if pat.search(combined):
+            return f"Tier-3 safety guard blocked dangerous HA action matching {pat.pattern}"
+    return None
 
 
 def _allow(reason: str = "") -> dict[str, str]:
@@ -85,6 +206,14 @@ def _is_within(path: Path, root: Path) -> bool:
 
 def _extract_path_arg(args: dict[str, Any]) -> str:
     for key in PATH_ARG_KEYS:
+        val = args.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return ""
+
+
+def _extract_list_path_arg(args: dict[str, Any]) -> str:
+    for key in LIST_PATH_ARG_KEYS:
         val = args.get(key)
         if isinstance(val, str) and val.strip():
             return val.strip()
@@ -191,6 +320,15 @@ def evaluate_event(event: dict[str, Any]) -> dict[str, str]:
         Path("/etc"),
         Path("/proc"),
     ]
+    extra_dirs: list[Path] = []
+    for raw_extra in os.environ.get("AGY_EXTRA_DIRS", "").split(os.pathsep):
+        cleaned = raw_extra.strip()
+        if not cleaned:
+            continue
+        candidate = _resolve_safe(cleaned)
+        if any(_is_within(candidate, fr) for fr in restricted_forbidden):
+            continue
+        extra_dirs.append(candidate)
 
     # ------------------------------------------------------------------
     # Tier: restricted
@@ -217,7 +355,7 @@ def evaluate_event(event: dict[str, Any]) -> dict[str, str]:
             return _check_allowlisted_tool_command(
                 cmd, allowed_tools, tools_dir, restricted_forbidden
             )
-        if tool_name in MCP_TOOLS or tool_name.startswith("mcp_"):
+        if _is_mcp_tool(tool_name):
             return _deny("MCP tool calls are forbidden for restricted agents")
         return _deny(f"Tool {tool_name!r} is not permitted for restricted agents")
 
@@ -238,15 +376,37 @@ def evaluate_event(event: dict[str, Any]) -> dict[str, str]:
                 return _deny("Reading secrets files is forbidden")
             if any(_is_within(target, fr) for fr in restricted_forbidden):
                 return _deny(f"Access to {target} is forbidden for ha-readonly agents")
-            if not (_is_within(target, workspace_dir) or _is_within(target, media_dir)):
-                return _deny("ha-readonly agents may only read inside workspace or /media")
+            if not (
+                _is_within(target, workspace_dir)
+                or _is_within(target, media_dir)
+                or any(_is_within(target, ed) for ed in extra_dirs)
+            ):
+                return _deny(
+                    "ha-readonly agents may only read inside workspace, /media, or extra_dirs"
+                )
+            return _allow()
+        if tool_name in LIST_TOOLS:
+            p = _extract_list_path_arg(args)
+            if not p:
+                return _deny("Missing directory path argument in list tool call")
+            target = _resolve_safe(p, cwd_path)
+            if any(_is_within(target, fr) for fr in restricted_forbidden):
+                return _deny(f"Listing {target} is forbidden for ha-readonly agents")
+            if not (
+                _is_within(target, workspace_dir)
+                or _is_within(target, media_dir)
+                or any(_is_within(target, ed) for ed in extra_dirs)
+            ):
+                return _deny(
+                    "ha-readonly agents may only list inside workspace, /media, or extra_dirs"
+                )
             return _allow()
         if tool_name in COMMAND_TOOLS:
             cmd = str(args.get("CommandLine") or "")
             return _check_allowlisted_tool_command(
                 cmd, allowed_tools, tools_dir, restricted_forbidden
             )
-        if tool_name in MCP_TOOLS or tool_name.startswith("mcp_"):
+        if _is_mcp_tool(tool_name):
             return _deny("MCP tool calls are forbidden for ha-readonly agents")
         return _deny(f"Tool {tool_name!r} is not permitted for ha-readonly agents")
 
@@ -272,15 +432,11 @@ def evaluate_event(event: dict[str, Any]) -> dict[str, str]:
                     _backup_yaml_if_needed(target, ha_dir, backup_dir)
             return _allow()
 
-        if tool_name in MCP_TOOLS or tool_name.startswith("mcp_"):
+        if _is_mcp_tool(tool_name):
             if not allow_dangerous_ha:
-                combined = json.dumps(args) + " " + tool_name
-                for pat in DANGEROUS_HA_PATTERNS:
-                    if pat.search(combined):
-                        return _deny(
-                            "Tier-3 safety guard blocked dangerous HA action "
-                            f"matching {pat.pattern}"
-                        )
+                blocked_reason = _check_dangerous_ha_tool(tool_name, args)
+                if blocked_reason:
+                    return _deny(blocked_reason)
             return _allow()
 
         if tool_name in COMMAND_TOOLS:

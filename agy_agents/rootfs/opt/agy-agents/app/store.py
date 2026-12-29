@@ -360,6 +360,27 @@ class AgentStore:
                 return tpl
         raise FileNotFoundError(f"Template {template_id!r} not found")
 
+    def _copy_skills_dir(self, src_skills: Path, dst_skills: Path) -> None:
+        if not src_skills.is_dir():
+            return
+        if dst_skills.exists():
+            shutil.rmtree(dst_skills)
+        dst_skills.mkdir(parents=True, exist_ok=True)
+        with contextlib.suppress(OSError):
+            os.chmod(dst_skills, 0o700)
+        for entry in sorted(src_skills.iterdir()):
+            if not entry.is_dir() or entry.name.startswith(".") or entry.name == "__pycache__":
+                continue
+            if not (entry / "SKILL.md").is_file():
+                continue
+            target_skill = dst_skills / entry.name
+            shutil.copytree(entry, target_skill)
+            with contextlib.suppress(OSError):
+                os.chmod(target_skill, 0o700)
+            for child in target_skill.rglob("*"):
+                with contextlib.suppress(OSError):
+                    os.chmod(child, 0o700 if child.is_dir() else 0o640)
+
     def sync_default_templates(self) -> list[str]:
         """Seed built-in starter agents once on first boot; never overwrite user edits."""
         if self.templates_marker.exists():
@@ -383,6 +404,10 @@ class AgentStore:
                 mcp_config=tpl.mcp_config,
                 json_schema=tpl.json_schema,
                 secrets_text="",
+            )
+            self._copy_skills_dir(
+                self.config.templates_dir / tpl.id / "skills",
+                self.agent_dir(tpl.id) / "skills",
             )
             created.append(tpl.id)
         _atomic_write_text(self.templates_marker, utc_now_iso() + "\n", mode=0o600)
@@ -510,11 +535,13 @@ class AgentStore:
         tpl_prompt = ""
         tpl_mcp: dict[str, Any] = {"mcpServers": {}}
         tpl_schema: dict[str, Any] | None = None
+        tpl_skills_src: Path | None = None
         if template_id:
             tpl = self.get_template(template_id)
             tpl_prompt = tpl.prompt
             tpl_mcp = tpl.mcp_config
             tpl_schema = tpl.json_schema
+            tpl_skills_src = self.config.templates_dir / tpl.id / "skills"
             if not config.template_source:
                 config = config.model_copy(update={"template_source": tpl.id})
         self._write_agent_files(
@@ -524,6 +551,8 @@ class AgentStore:
             json_schema=json_schema if json_schema is not None else tpl_schema,
             secrets_text="",
         )
+        if tpl_skills_src is not None:
+            self._copy_skills_dir(tpl_skills_src, self.agent_dir(config.id) / "skills")
         return self.get_agent_detail(config.id)
 
     def update_agent(
@@ -570,6 +599,10 @@ class AgentStore:
             mcp_config=src.mcp_config,
             json_schema=src.json_schema,
             secrets_text="",  # Never copy secrets to a cloned agent
+        )
+        self._copy_skills_dir(
+            self.agent_dir(src.config.id) / "skills",
+            self.agent_dir(new_id) / "skills",
         )
         return self.get_agent_detail(new_id)
 

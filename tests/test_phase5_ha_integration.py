@@ -902,3 +902,11 @@ def test_hacs_and_hassfest_metadata_compliance() -> None:
     assert "auth_connected" in icons["entity"]["binary_sensor"]
     assert "active_agent" in icons["entity"]["select"]
     assert "active_agent_assistant" in icons["entity"]["conversation"]
+
+    import struct
+
+    for name, expected_size in (("icon.png", (256, 256)), ("icon@2x.png", (512, 512))):
+        img_path = INTEGRATION_DIR / "brand" / name
+        raw = img_path.read_bytes()
+        assert raw[:8] == b"\x89PNG\r\n\x1a\n", f"Not a valid PNG: {img_path}"
+        assert struct.unpack(">II", raw[16:24]) == expected_size
