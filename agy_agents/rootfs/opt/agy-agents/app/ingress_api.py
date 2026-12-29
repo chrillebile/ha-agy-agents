@@ -346,7 +346,7 @@ def create_ingress_app(
                         finished=True,
                     )
                     return rec.model_dump(mode="json")
-            prompt = build_untrusted_prompt(sanitized)
+            prompt = build_untrusted_prompt(sanitized, agent=agent)
         else:
             prompt = body.prompt.strip()
             if not prompt:

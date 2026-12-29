@@ -38,8 +38,8 @@ Every agent runs in its own `/data/agents/<id>/` directory with isolated `HOME`,
 
 | Template | Trust Tier | Purpose |
 | :--- | :--- | :--- |
-| `security` | `restricted` | Investigates **UniFi Cloud Gateway Max** IPS/IDS alerts via GET-only UniFi Network API v11.1.65 (`unifi_readonly.py`) and VirusTotal (`vt_readonly.py`). No `SUPERVISOR_TOKEN`; deterministic Python sends HA notifications/events. |
-| `camera-vision` | `ha-readonly` | Analyzes `/media` camera snapshots/clips using `--sandbox --add-dir /media` and read-only HA lookups (`ha_readonly.py`). All file writes and mutating HA calls blocked. |
+| `security` | `restricted` | Investigates **UniFi Cloud Gateway Max** IPS/IDS alerts via GET-only UniFi Network API v11.1.65 (`unifi_readonly.py` with bare-hex MAC, `--mac`/device fallback, `zone.networkIds`, and partial firewall warning resilience) and VirusTotal (`vt_readonly.py` with 404/429 handling + zero-key RDAP/PTR fallback). No `SUPERVISOR_TOKEN`; deterministic Python sends HA notifications/events. |
+| `camera-vision` | `ha-readonly` | Analyzes `/media` (and `extra_dirs`) camera snapshots/clips plus live HA `camera_proxy` frames using `--sandbox --add-dir /media` and read-only HA helper (`ha_readonly.py` with `media`, `snapshot`, `context`, `history`, and compact `states`). All file writes and mutating HA calls blocked. |
 | `ha-admin` | `ha-admin` | Home Assistant engineering assistant with `/homeassistant` cwd, bundled `hai-mcp` (19 UI/API engineering tools + built-in HA `/api/mcp`), 6 HA skills (`ha-discovery`, `ha-automations`, `ha-control`, `ha-dashboards`, `ha-diagnostics`, `ha-assist-registry`), `context/home_map.md` topology sync, 90-day rotating backups under `/data/backups/`, and Tier-3 safety hook blocking lock/alarm/security-cover/delete/restart actions unless explicitly allowed. |
 | `blank` | `restricted` | Minimal starter template for custom agents. |
 

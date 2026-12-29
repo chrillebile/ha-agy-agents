@@ -113,8 +113,17 @@ class HAClient:
                 meta_parts.append(f"Device: {verdict['internal_device']}")
             if verdict.get("external_target"):
                 meta_parts.append(f"Target: {verdict['external_target']}")
+            if verdict.get("camera"):
+                meta_parts.append(f"Camera: {verdict['camera']}")
             if meta_parts:
                 lines.append(" | ".join(meta_parts))
+            subjects = verdict.get("subjects")
+            if isinstance(subjects, list) and subjects:
+                clean_subjects = [str(s).strip() for s in subjects if str(s).strip()]
+                if clean_subjects:
+                    lines.append(f"Subjects: {', '.join(clean_subjects)}")
+            if verdict.get("media_analyzed"):
+                lines.append(f"Media: {verdict['media_analyzed']}")
             if verdict.get("vt_summary"):
                 lines.append(f"VirusTotal: {verdict['vt_summary']}")
             if verdict.get("recommended_action"):

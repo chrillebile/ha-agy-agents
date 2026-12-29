@@ -10,6 +10,7 @@ import argparse
 import ipaddress
 import json
 import os
+import re
 import ssl
 import tempfile
 import urllib.error
@@ -24,6 +25,17 @@ def _env_bool(name: str, default: bool = True) -> bool:
     if raw is None or raw.strip() == "":
         return default
     return raw.strip().lower() not in {"0", "false", "no", "off"}
+
+
+def _normalize_mac(mac: str) -> str:
+    return re.sub(r"[^0-9a-f]", "", mac.strip().lower())
+
+
+def _format_colon_mac(mac: str) -> str:
+    norm = _normalize_mac(mac)
+    if len(norm) == 12:
+        return ":".join(norm[i : i + 2] for i in range(0, 12, 2))
+    return mac.strip().lower()
 
 
 def _build_base_url() -> str:
@@ -199,18 +211,19 @@ class UniFiReadOnlyClient:
             return None
 
         if mac:
-            norm_mac = mac.strip().lower().replace("-", ":")
+            norm_mac = _normalize_mac(mac)
+            query_mac = _format_colon_mac(mac)
+            if not norm_mac:
+                return None
             try:
-                filtered = self.list_clients(site_id, filter_expr=f"macAddress.eq('{mac.strip()}')")
+                filtered = self.list_clients(site_id, filter_expr=f"macAddress.eq('{query_mac}')")
                 for c in filtered:
-                    cmac = str(c.get("macAddress") or "").lower().replace("-", ":")
-                    if cmac == norm_mac:
+                    if _normalize_mac(str(c.get("macAddress") or "")) == norm_mac:
                         return c
             except RuntimeError:
                 pass
             for c in self.list_clients(site_id):
-                cmac = str(c.get("macAddress") or "").lower().replace("-", ":")
-                if cmac == norm_mac:
+                if _normalize_mac(str(c.get("macAddress") or "")) == norm_mac:
                     return c
             return None
         return None
@@ -226,39 +239,136 @@ class UniFiReadOnlyClient:
         policies = self.get_paginated(f"/sites/{site_id}/firewall/policies")
         return {"zones": zones, "policies": policies}
 
-    def build_summary(self, site_id: str, ip: str) -> dict[str, Any]:
-        """Combined single-turn lookup: client + VLAN/network + firewall zone + uplink device."""
-        normalized_ip = str(ipaddress.ip_address(ip))
-        client = self.find_client(site_id, ip=normalized_ip)
-        networks = self.list_networks(site_id)
-        devices = self.list_devices(site_id)
-        fw = self.get_firewall(site_id)
+    def build_summary(
+        self,
+        site_id: str,
+        ip: str | None = None,
+        *,
+        mac: str | None = None,
+    ) -> dict[str, Any]:
+        """Combined single-turn lookup: client/device + VLAN + firewall zone + uplink."""
+        if not (ip and ip.strip()) and not (mac and mac.strip()):
+            raise ValueError("build_summary requires ip and/or mac")
 
-        matched_network = _match_network(client, normalized_ip, networks)
-        matched_zone = None
+        normalized_ip: str | None = None
+        if ip and ip.strip():
+            normalized_ip = str(ipaddress.ip_address(ip.strip()))
+        clean_mac = mac.strip() if mac and mac.strip() else None
+
+        warnings: list[str] = []
+        client: dict[str, Any] | None = None
+        if normalized_ip:
+            client = self.find_client(site_id, ip=normalized_ip)
+        if client is None and clean_mac:
+            client = self.find_client(site_id, mac=clean_mac)
+
+        networks: list[dict[str, Any]] = []
+        try:
+            networks = self.list_networks(site_id)
+        except RuntimeError as exc:
+            warnings.append(f"networks unavailable: {exc}")
+
+        devices: list[dict[str, Any]] = []
+        try:
+            devices = self.list_devices(site_id)
+        except RuntimeError as exc:
+            warnings.append(f"devices unavailable: {exc}")
+
+        fw_zones: list[dict[str, Any]] = []
+        fw_policies: list[dict[str, Any]] = []
+        try:
+            fw_zones = self.get_paginated(f"/sites/{site_id}/firewall/zones")
+        except RuntimeError as exc:
+            warnings.append(f"firewall zones unavailable: {exc}")
+        try:
+            fw_policies = self.get_paginated(f"/sites/{site_id}/firewall/policies")
+        except RuntimeError as exc:
+            warnings.append(f"firewall policies unavailable: {exc}")
+
+        infra_device: dict[str, Any] | None = None
+        if client is None:
+            infra_device = _find_device(devices, ip=normalized_ip, mac=clean_mac)
+
+        effective_ip = (
+            normalized_ip
+            or str((client or {}).get("ipAddress") or "").strip()
+            or str(
+                (infra_device or {}).get("ipAddress") or (infra_device or {}).get("ip") or ""
+            ).strip()
+        )
+        matched_network = _match_network(client, effective_ip, networks)
+
+        matched_zone: dict[str, Any] | None = None
         relevant_policies: list[dict[str, Any]] = []
-        zone_id = str(matched_network.get("zoneId") or "") if matched_network else ""
-        if zone_id:
-            for z in fw["zones"]:
-                if str(z.get("id") or "") == zone_id:
-                    matched_zone = z
-                    break
-            for p in fw["policies"]:
-                src_z = str((p.get("source") or {}).get("zoneId") or "")
-                dst_z = str((p.get("destination") or {}).get("zoneId") or "")
-                if zone_id in (src_z, dst_z):
-                    relevant_policies.append(p)
+        if matched_network:
+            net_id = str(matched_network.get("id") or "")
+            zone_id = str(matched_network.get("zoneId") or "")
+            if zone_id:
+                for z in fw_zones:
+                    if str(z.get("id") or "") == zone_id:
+                        matched_zone = z
+                        break
+            if matched_zone is None and net_id:
+                for z in fw_zones:
+                    net_ids = [str(x) for x in (z.get("networkIds") or [])]
+                    if net_id in net_ids:
+                        matched_zone = z
+                        zone_id = str(z.get("id") or "")
+                        break
+            if zone_id:
+                for p in fw_policies:
+                    src_z = str((p.get("source") or {}).get("zoneId") or "")
+                    dst_z = str((p.get("destination") or {}).get("zoneId") or "")
+                    if zone_id in (src_z, dst_z):
+                        relevant_policies.append(_compact_policy(p))
 
         uplink_device = _match_uplink_device(client, devices)
         return {
             "site_id": site_id,
             "query_ip": normalized_ip,
+            "query_mac": clean_mac,
             "client": client,
+            "infrastructure_device": infra_device,
             "network": matched_network,
             "firewall_zone": matched_zone,
-            "firewall_policies": relevant_policies[:30],
+            "firewall_policies": relevant_policies[:25],
             "uplink_device": uplink_device,
+            "warnings": warnings,
         }
+
+
+def _compact_policy(policy: dict[str, Any]) -> dict[str, Any]:
+    keep = (
+        "id",
+        "name",
+        "enabled",
+        "action",
+        "source",
+        "destination",
+        "loggingEnabled",
+        "description",
+    )
+    return {k: policy[k] for k in keep if k in policy}
+
+
+def _find_device(
+    devices: list[dict[str, Any]],
+    *,
+    ip: str | None = None,
+    mac: str | None = None,
+) -> dict[str, Any] | None:
+    if ip:
+        for dev in devices:
+            dev_ip = str(dev.get("ipAddress") or dev.get("ip") or "").strip()
+            if dev_ip and dev_ip == ip:
+                return dev
+    if mac:
+        norm_mac = _normalize_mac(mac)
+        if norm_mac:
+            for dev in devices:
+                if _normalize_mac(str(dev.get("macAddress") or "")) == norm_mac:
+                    return dev
+    return None
 
 
 def _match_network(
@@ -272,7 +382,12 @@ def _match_network(
             for net in networks:
                 if str(net.get("id") or "") == net_id:
                     return net
-    target_ip = ipaddress.ip_address(ip_str)
+    if not ip_str:
+        return None
+    try:
+        target_ip = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return None
     for net in networks:
         ipv4_cfg = net.get("ipv4Configuration")
         if not isinstance(ipv4_cfg, dict):
@@ -304,11 +419,10 @@ def _match_uplink_device(
         for dev in devices:
             if str(dev.get("id") or "") == uplink_id:
                 return dev
-    uplink_mac = str(client.get("uplinkMacAddress") or "").lower().replace("-", ":")
+    uplink_mac = _normalize_mac(str(client.get("uplinkMacAddress") or ""))
     if uplink_mac:
         for dev in devices:
-            dmac = str(dev.get("macAddress") or "").lower().replace("-", ":")
-            if dmac == uplink_mac:
+            if _normalize_mac(str(dev.get("macAddress") or "")) == uplink_mac:
                 return dev
     return None
 
@@ -323,20 +437,31 @@ def _build_parser() -> argparse.ArgumentParser:
     p_client = sub.add_parser("client", help="Find a connected client by IP or MAC")
     group = p_client.add_mutually_exclusive_group(required=True)
     group.add_argument("--ip", help="Client IP address")
-    group.add_argument("--mac", help="Client MAC address")
+    group.add_argument("--mac", help="Client MAC address (colon, hyphen, or bare hex)")
 
     sub.add_parser("devices", help="List adopted UniFi devices")
     sub.add_parser("networks", help="List networks/VLANs")
     sub.add_parser("firewall", help="List firewall zones and policies")
 
-    p_summary = sub.add_parser("summary", help="Combined client + VLAN + firewall + uplink lookup")
-    p_summary.add_argument("--ip", required=True, help="Internal client IP address")
+    p_summary = sub.add_parser(
+        "summary",
+        help="Combined client/device + VLAN + firewall + uplink lookup",
+    )
+    p_summary.add_argument("--ip", default=None, help="Internal IP address")
+    p_summary.add_argument(
+        "--mac",
+        default=None,
+        help="Client/device MAC address (colon, hyphen, or bare hex)",
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
+    if args.command == "summary" and not (args.ip or args.mac):
+        print(json.dumps({"error": "summary requires --ip and/or --mac"}))
+        return 2
     try:
         client = UniFiReadOnlyClient()
         if args.command == "sites":
@@ -353,7 +478,7 @@ def main(argv: list[str] | None = None) -> int:
             elif args.command == "firewall":
                 out = {"site_id": site_id, **client.get_firewall(site_id)}
             elif args.command == "summary":
-                out = client.build_summary(site_id, args.ip)
+                out = client.build_summary(site_id, ip=args.ip, mac=args.mac)
             else:
                 parser.error(f"Unknown command: {args.command}")
                 return 2

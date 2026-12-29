@@ -29,12 +29,22 @@ WRITE_TOOLS = frozenset(
     }
 )
 READ_TOOLS = frozenset({"read_file", "view_file", "view_file_outline", "view_code_item"})
+LIST_TOOLS = frozenset({"list_dir", "find_by_name", "ls", "glob"})
 COMMAND_TOOLS = frozenset({"run_command"})
 MCP_TOOLS = frozenset({"call_mcp_tool"})
 INTERNAL_CONTROL_TOOLS = frozenset({"finish", "update_focus", "update_steps"})
 
 SHELL_META_RE = re.compile(r"[;&|`$><\r\n]")
 PATH_ARG_KEYS = ("Path", "AbsolutePath", "TargetFile", "path", "file_path")
+LIST_PATH_ARG_KEYS = (
+    "DirectoryPath",
+    "SearchDirectory",
+    "Path",
+    "AbsolutePath",
+    "path",
+    "dir",
+    "directory",
+)
 
 DANGEROUS_HA_DELETE_TOOLS = frozenset(
     {"delete_automation", "delete_script", "delete_scene", "ha_delete_automation"}
@@ -202,6 +212,14 @@ def _extract_path_arg(args: dict[str, Any]) -> str:
     return ""
 
 
+def _extract_list_path_arg(args: dict[str, Any]) -> str:
+    for key in LIST_PATH_ARG_KEYS:
+        val = args.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return ""
+
+
 def _backup_yaml_if_needed(target: Path, ha_dir: Path, backup_dir: Path) -> None:
     if target.suffix.lower() not in {".yaml", ".yml"}:
         return
@@ -302,6 +320,15 @@ def evaluate_event(event: dict[str, Any]) -> dict[str, str]:
         Path("/etc"),
         Path("/proc"),
     ]
+    extra_dirs: list[Path] = []
+    for raw_extra in os.environ.get("AGY_EXTRA_DIRS", "").split(os.pathsep):
+        cleaned = raw_extra.strip()
+        if not cleaned:
+            continue
+        candidate = _resolve_safe(cleaned)
+        if any(_is_within(candidate, fr) for fr in restricted_forbidden):
+            continue
+        extra_dirs.append(candidate)
 
     # ------------------------------------------------------------------
     # Tier: restricted
@@ -349,8 +376,30 @@ def evaluate_event(event: dict[str, Any]) -> dict[str, str]:
                 return _deny("Reading secrets files is forbidden")
             if any(_is_within(target, fr) for fr in restricted_forbidden):
                 return _deny(f"Access to {target} is forbidden for ha-readonly agents")
-            if not (_is_within(target, workspace_dir) or _is_within(target, media_dir)):
-                return _deny("ha-readonly agents may only read inside workspace or /media")
+            if not (
+                _is_within(target, workspace_dir)
+                or _is_within(target, media_dir)
+                or any(_is_within(target, ed) for ed in extra_dirs)
+            ):
+                return _deny(
+                    "ha-readonly agents may only read inside workspace, /media, or extra_dirs"
+                )
+            return _allow()
+        if tool_name in LIST_TOOLS:
+            p = _extract_list_path_arg(args)
+            if not p:
+                return _deny("Missing directory path argument in list tool call")
+            target = _resolve_safe(p, cwd_path)
+            if any(_is_within(target, fr) for fr in restricted_forbidden):
+                return _deny(f"Listing {target} is forbidden for ha-readonly agents")
+            if not (
+                _is_within(target, workspace_dir)
+                or _is_within(target, media_dir)
+                or any(_is_within(target, ed) for ed in extra_dirs)
+            ):
+                return _deny(
+                    "ha-readonly agents may only list inside workspace, /media, or extra_dirs"
+                )
             return _allow()
         if tool_name in COMMAND_TOOLS:
             cmd = str(args.get("CommandLine") or "")

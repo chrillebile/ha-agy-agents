@@ -238,8 +238,8 @@ Every agent attaches a fail-closed `PreToolUse` hook (`pre_tool_guard.py`) in `$
 
 | Trust Tier | Default Template | `SUPERVISOR_TOKEN` | Working Dir | Boundaries |
 | :--- | :--- | :--- | :--- | :--- |
-| `restricted` | `security` | Stripped (none) | `/data/agents/<id>/workspace` | Runs with `--sandbox --no-server`. Only enabled read-only CLI tools allowed (`unifi_readonly.py`, `vt_readonly.py`). Blocks `/homeassistant`, `/backup`, `/data/agents/*`, and shell metacharacters. Deterministic Python sends HA notifications/events. |
-| `ha-readonly` | `camera-vision` | Stripped (none) | `/data/agents/<id>/workspace` | Runs with `--sandbox --no-server --add-dir /media`. Read-only HA helper (`ha_readonly.py`) and read-only `/media` access; all file writes and mutating HA calls are blocked. |
+| `restricted` | `security` | Stripped (none) | `/data/agents/<id>/workspace` | Runs with `--sandbox --no-server`. Only enabled read-only CLI tools allowed (`unifi_readonly.py` with MAC/device/zone resilience, `vt_readonly.py` with 404/429 handling + zero-key RDAP/PTR fallback). Blocks `/homeassistant`, `/backup`, `/data/agents/*`, and shell metacharacters. Deterministic Python sends HA notifications/events. |
+| `ha-readonly` | `camera-vision` | Stripped (none) | `/data/agents/<id>/workspace` | Runs with `--sandbox --no-server --add-dir /media`. Read-only HA/media helper (`ha_readonly.py`: `media`, `snapshot`, `context`, `history`, compact `states`) plus read/list access inside `/media` and safe `extra_dirs`; all file writes and mutating HA calls are blocked. |
 | `ha-admin` | `ha-admin` | Provided | `/homeassistant` | Full HA engineering with bundled `hai-mcp` (19 UI/API tools), built-in HA MCP (`/api/mcp`), 6 bundled HA skills, `context/home_map.md` topology sync, and 90-day rotating JSON/YAML backups under `/data/backups/`. Tier-3 safety hook blocks unlocking locks, disarming alarms, security covers, deleting automations/scripts/scenes, and host/core restarts unless `allow_dangerous_ha: true` is set. |
 
 ---

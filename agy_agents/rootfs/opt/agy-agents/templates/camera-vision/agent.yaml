@@ -1,8 +1,9 @@
 id: camera-vision
 name: Camera Vision Analyzer
 description: >-
-  Multimodal analyzer for camera snapshots and clips stored under /media. Runs in
-  ha-readonly tier with read-only HA state helper and zero write access.
+  Multimodal analyzer for camera snapshots and clips under /media and live Home Assistant
+  camera_proxy snapshots. Correlates presence, alarm, sun, weather, and recent sensor history
+  in ha-readonly tier with zero write access.
 trust_tier: ha-readonly
 enabled: true
 model: ""
@@ -34,6 +35,7 @@ webhook_enabled: true
 allow_dangerous_ha: false
 sample_payload:
   timestamp: "2026-12-28T12:20:00Z"
+  camera_entity_id: "camera.front_door"
   alarm:
     name: "Front Door Person"
     triggers:
