@@ -457,6 +457,58 @@ def test_unified_oauth_symlinks_syncback_and_auth_status(
     assert err_rec.duration_seconds > 0
 
 
+def test_runner_extracts_fenced_structured_output_and_notifies(
+    temp_env: AppConfig, mock_ha_server: dict[str, Any]
+) -> None:
+    from app.runner import _extract_json_object
+
+    assert _extract_json_object('{"severity": "medium"}') == {"severity": "medium"}
+    assert _extract_json_object(
+        'Note:\n```json\n{"severity": "low"}\n```\nFinal:\n```json\n{"severity": "high"}\n```'
+    ) == {"severity": "high"}
+    assert _extract_json_object(
+        'Before {"a": 1} middle {not json} after {"severity": "critical", "meta": {"k": "v"}} end'
+    ) == {"severity": "critical", "meta": {"k": "v"}}
+
+    cfg = AppConfig(
+        **{
+            **temp_env.__dict__,
+            "ha_api_url": mock_ha_server["url"],
+            "supervisor_token": "tok-ha",
+        }
+    )
+    store = AgentStore(cfg)
+    store.create_agent(
+        _make_agent(
+            "sec",
+            trust_tier="restricted",
+            notifications=NotificationConfig(
+                enabled=True,
+                notify_targets=["notify.mobile_app_phone"],
+                min_notify_severity="medium",
+                suppress_false_positives=True,
+                event_name="agy_agent_completed",
+            ),
+        ),
+        prompt="Security rules",
+        json_schema={"type": "object", "properties": {"severity": {"type": "string"}}},
+    )
+    store.update_secrets("sec", {"FAKE_AGY_PROSE_JSON_ONLY": "1", "FAKE_AGY_SEVERITY": "high"})
+
+    ha = HAClient(cfg)
+    runner = AgentRunner(cfg, store, ha)
+    rec = asyncio.run(runner.run_agent("sec", "Investigate C2", trigger_type="webhook"))
+
+    assert rec.status == "SUCCESS"
+    assert rec.structured_output is not None
+    assert rec.structured_output["severity"] == "high"
+    assert rec.notified is True
+    assert any(
+        call["path"] == "/api/services/notify/mobile_app_phone"
+        for call in mock_ha_server["recorded"]
+    )
+
+
 def test_ha_client_severity_filtering_and_fp_suppression(
     temp_env: AppConfig, mock_ha_server: dict[str, Any]
 ) -> None:

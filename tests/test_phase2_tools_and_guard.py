@@ -456,6 +456,22 @@ def test_pre_tool_guard_boundaries_and_prompt_injection(tmp_path: Path) -> None:
         )["decision"]
         == "deny"
     )
+    for internal_tool in ("finish", "update_focus", "update_steps"):
+        assert (
+            _invoke_guard(
+                {"toolCall": {"name": internal_tool, "args": {"severity": "high"}}},
+                r_env,
+            )["decision"]
+            == "allow"
+        )
+    for unknown_tool in ("browser_navigate", "invoke_subagent"):
+        assert (
+            _invoke_guard(
+                {"toolCall": {"name": unknown_tool, "args": {}}},
+                r_env,
+            )["decision"]
+            == "deny"
+        )
 
     # --- ha-readonly tier ---
     ro_env = {**base_env, "AGY_TRUST_TIER": "ha-readonly", "AGY_ALLOWED_TOOLS": "ha_readonly"}
@@ -478,6 +494,22 @@ def test_pre_tool_guard_boundaries_and_prompt_injection(tmp_path: Path) -> None:
         )["decision"]
         == "deny"
     )
+    for internal_tool in ("finish", "update_focus", "update_steps"):
+        assert (
+            _invoke_guard(
+                {"toolCall": {"name": internal_tool, "args": {"severity": "medium"}}},
+                ro_env,
+            )["decision"]
+            == "allow"
+        )
+    for unknown_tool in ("browser_navigate", "invoke_subagent"):
+        assert (
+            _invoke_guard(
+                {"toolCall": {"name": unknown_tool, "args": {}}},
+                ro_env,
+            )["decision"]
+            == "deny"
+        )
 
     # --- ha-admin tier ---
     admin_env = {
