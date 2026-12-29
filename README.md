@@ -2,6 +2,9 @@
 
 [![Add Repository to My Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fchrillebile%2Fha-agy-agents)
 
+> [!NOTE]
+> **AI-Built & Maintained:** This project is fully built and maintained by **Google Antigravity** (an unofficial community project, not affiliated with or endorsed by Google, Ubiquiti, or Home Assistant / Nabu Casa).
+
 Run multiple **isolated Google Antigravity (`agy` CLI) agents** directly from Home Assistant automations and webhooks using your existing Antigravity subscription (no separate `GEMINI_API_KEY` billing). Includes a built-in Home Assistant Ingress Web UI to create, edit, clone, test, and delete agents without hand-editing container files.
 
 Supports both **`amd64`** and **`aarch64`** via multi-arch GHCR images (`ghcr.io/chrillebile/ha-agy-agents`). *(`amd64` is tested live on Home Assistant OS; `aarch64` is CI-built and not yet verified on physical ARM hardware.)*
