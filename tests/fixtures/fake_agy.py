@@ -192,8 +192,15 @@ def main() -> int:
         },
     }
     if structured is not None:
-        envelope["structured_output"] = structured
-        envelope["json_schema"] = json.loads(Path(schema_path).read_text(encoding="utf-8"))
+        if os.environ.get("FAKE_AGY_PROSE_JSON_ONLY") == "1":
+            envelope["response"] = (
+                "Investigation complete.\n\n```json\n"
+                + json.dumps(structured, indent=2)
+                + "\n```\n"
+            )
+        else:
+            envelope["structured_output"] = structured
+            envelope["json_schema"] = json.loads(Path(schema_path).read_text(encoding="utf-8"))
 
     print(json.dumps(envelope))
     return 0

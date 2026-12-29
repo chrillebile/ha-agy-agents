@@ -31,6 +31,7 @@ WRITE_TOOLS = frozenset(
 READ_TOOLS = frozenset({"read_file", "view_file", "view_file_outline", "view_code_item"})
 COMMAND_TOOLS = frozenset({"run_command"})
 MCP_TOOLS = frozenset({"call_mcp_tool"})
+INTERNAL_CONTROL_TOOLS = frozenset({"finish", "update_focus", "update_steps"})
 
 SHELL_META_RE = re.compile(r"[;&|`$><\r\n]")
 PATH_ARG_KEYS = ("Path", "AbsolutePath", "TargetFile", "path", "file_path")
@@ -195,6 +196,8 @@ def evaluate_event(event: dict[str, Any]) -> dict[str, str]:
     # Tier: restricted
     # ------------------------------------------------------------------
     if tier == "restricted":
+        if tool_name in INTERNAL_CONTROL_TOOLS:
+            return _allow()
         if tool_name in WRITE_TOOLS:
             return _deny("File writes are forbidden for restricted agents")
         if tool_name in READ_TOOLS:
@@ -222,6 +225,8 @@ def evaluate_event(event: dict[str, Any]) -> dict[str, str]:
     # Tier: ha-readonly
     # ------------------------------------------------------------------
     if tier == "ha-readonly":
+        if tool_name in INTERNAL_CONTROL_TOOLS:
+            return _allow()
         if tool_name in WRITE_TOOLS:
             return _deny("File writes are forbidden for ha-readonly agents")
         if tool_name in READ_TOOLS:

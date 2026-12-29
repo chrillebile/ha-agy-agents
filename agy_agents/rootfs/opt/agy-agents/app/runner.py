@@ -92,6 +92,54 @@ def _parse_json_envelope(stdout_text: str) -> dict[str, Any] | None:
     return None
 
 
+_FENCED_JSON_RE = re.compile(r"```(?:json)?\s*\n(.*?)```", re.DOTALL | re.IGNORECASE)
+
+
+def _extract_json_object(text: str) -> dict[str, Any] | None:
+    """Extract the last valid JSON object from pure JSON, fenced blocks, or inline prose."""
+    stripped = text.strip()
+    if not stripped:
+        return None
+    try:
+        parsed = json.loads(stripped)
+        if isinstance(parsed, dict):
+            return parsed
+    except json.JSONDecodeError:
+        pass
+
+    for block in reversed(_FENCED_JSON_RE.findall(stripped)):
+        candidate = block.strip()
+        if not candidate:
+            continue
+        try:
+            parsed = json.loads(candidate)
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError:
+            continue
+
+    window = stripped[-32768:]
+    decoder = json.JSONDecoder()
+    last_obj: dict[str, Any] | None = None
+    pos = 0
+    failures = 0
+    max_failures = 200
+    while pos < len(window) and failures < max_failures:
+        idx = window.find("{", pos)
+        if idx == -1:
+            break
+        try:
+            obj, end = decoder.raw_decode(window, idx)
+        except json.JSONDecodeError:
+            failures += 1
+            pos = idx + 1
+            continue
+        if isinstance(obj, dict):
+            last_obj = obj
+        pos = max(end, idx + 1)
+    return last_obj
+
+
 class AgentRunner:
     """Executes Antigravity CLI runs with strict per-agent isolation and concurrency caps."""
 
@@ -302,12 +350,7 @@ class AgentRunner:
                         if isinstance(raw_struct, dict):
                             structured_output = raw_struct
                         elif schema_path_has_obj(runtime.schema_path) and response_text.strip():
-                            try:
-                                parsed_resp = json.loads(response_text)
-                                if isinstance(parsed_resp, dict):
-                                    structured_output = parsed_resp
-                            except json.JSONDecodeError:
-                                pass
+                            structured_output = _extract_json_object(response_text)
                         raw_usage = envelope.get("usage")
                         if isinstance(raw_usage, dict):
                             usage = raw_usage
