@@ -1,7 +1,7 @@
 [project]
 name = "ha-agy-agents"
 # x-release-please-start-version
-version = "0.1.4"
+version = "0.1.5"
 # x-release-please-end
 description = "Multi-agent Home Assistant OS Add-on powered by Google Antigravity CLI"
 requires-python = ">=3.12"

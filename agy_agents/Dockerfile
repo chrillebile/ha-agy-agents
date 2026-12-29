@@ -4,7 +4,7 @@ FROM ${BUILD_FROM}
 
 ARG BUILD_ARCH
 # x-release-please-start-version
-ARG BUILD_VERSION="0.1.4"
+ARG BUILD_VERSION="0.1.5"
 # x-release-please-end
 ARG TARGETARCH
 ARG HA_CLI_VERSION="6.2.0"

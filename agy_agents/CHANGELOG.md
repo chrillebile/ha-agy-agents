@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.5](https://github.com/chrillebile/ha-agy-agents/compare/v0.1.4...v0.1.5) (2026-12-29)
+
+
+### Bug Fixes
+
+* **auth:** sync agy 1.6 unified OAuth credential files and force file token storage ([#17](https://github.com/chrillebile/ha-agy-agents/issues/17)) ([997dcc3](https://github.com/chrillebile/ha-agy-agents/commit/997dcc35c41e3f2c8e015ad163aaddeb737029b1))
+
 ## [0.1.4](https://github.com/chrillebile/ha-agy-agents/compare/v0.1.3...v0.1.4) (2026-12-28)
 
 
