@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.6](https://github.com/chrillebile/ha-agy-agents/compare/v0.1.5...v0.1.6) (2026-12-29)
+
+
+### Bug Fixes
+
+* **guard:** allow internal finish tool for structured output and extract fenced JSON fallback ([#19](https://github.com/chrillebile/ha-agy-agents/issues/19)) ([64b92b0](https://github.com/chrillebile/ha-agy-agents/commit/64b92b040f2bcce49d63b368cb65509c073e2d42))
+
 ## [0.1.5](https://github.com/chrillebile/ha-agy-agents/compare/v0.1.4...v0.1.5) (2026-12-29)
 
 
