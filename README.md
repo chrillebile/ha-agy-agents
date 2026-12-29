@@ -1,6 +1,7 @@
 # ha-agy-agents — Multi-Agent Google Antigravity Add-on for Home Assistant
 
 [![Add Repository to My Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fchrillebile%2Fha-agy-agents)
+[![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=chrillebile&repository=ha-agy-agents&category=integration)
 
 > [!NOTE]
 > **AI-Built & Maintained:** This project is fully built and maintained by **Google Antigravity** (an unofficial community project, not affiliated with or endorsed by Google, Ubiquiti, or Home Assistant / Nabu Casa).
@@ -116,8 +117,11 @@ rest_command:
 
 This repository also ships a zero-dependency Home Assistant custom integration at `custom_components/agy_agents/` (with `hacs.json` for HA **Settings → Marketplace** / HACS):
 
-1. **Install:** Add `https://github.com/chrillebile/ha-agy-agents` in **Settings → Marketplace → Add from link** (or HACS on HA < 2026.11), or copy `custom_components/agy_agents/` into `/config/custom_components/agy_agents` and restart HA.
-2. **Configure:** Go to **Settings → Devices & Services → Add Integration → Antigravity Agents**, then enter `http://<addon-hostname>:8120` and the Bearer token from **System & Auth** in the Ingress UI.
+[![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=chrillebile&repository=ha-agy-agents&category=integration)
+[![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=agy_agents)
+
+1. **Install:** Click the **Marketplace** button above (or add `https://github.com/chrillebile/ha-agy-agents` in **Settings → Marketplace → Add from link** / HACS on HA < 2026.11), or copy `custom_components/agy_agents/` into `/config/custom_components/agy_agents` and restart HA.
+2. **Configure:** Click the **Add Integration** button above (or go to **Settings → Devices & Services → Add Integration → Antigravity Agents**), then enter `http://<addon-hostname>:8120` and the Bearer token from **System & Auth** in the Ingress UI.
 3. **What you get:**
    - **Hub & Per-Agent Devices:** Automatically synced when you add, edit, or delete agents in Ingress (stale devices pruned automatically).
    - **Entities:** Auth connectivity binary sensor, active runs / agent count / quota remaining % sensors, per-agent last status / severity (with `verdict` + `summary` attributes) / last run timestamp sensors, and `select.antigravity_hub_active_agent` to switch the active agent from dashboards.

@@ -285,6 +285,11 @@ def test_dockerfile_and_workflows() -> None:
 
     assert "SECURITY.md" in readme_text
     assert "MIT" in readme_text
+    assert (
+        "my.home-assistant.io/redirect/hacs_repository/"
+        "?owner=chrillebile&repository=ha-agy-agents&category=integration"
+    ) in readme_text
+    assert "my.home-assistant.io/redirect/config_flow_start/?domain=agy_agents" in readme_text
 
     license_text = (REPO_ROOT / "LICENSE").read_text(encoding="utf-8")
     assert "MIT License" in license_text
