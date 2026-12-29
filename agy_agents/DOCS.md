@@ -35,7 +35,7 @@ Leave `8120/tcp` unset for maximum security (Home Assistant `rest_command` calls
 5. Open the printed Google OAuth URL in your browser, approve access with your Antigravity account, and paste the redirect URL or authorization code back into the terminal.
 6. Click **Refresh** on **System & Auth** to confirm **SIGNED IN** status and view live quota usage bars (`agy usage --json`).
 
-> **Persistence:** Credentials are stored under `/data/.auth/home/.gemini/antigravity-cli/antigravity-oauth-token` and symlinked into each agent's isolated `HOME`. Setting `SSH_CONNECTION` ensures headless file-based storage rather than D-Bus keyring lookup, so your sign-in persists across add-on restarts and updates.
+> **Persistence:** Credentials are stored under `/data/.auth/home` (both unified `agy` 1.6.x OAuth files such as `.gemini/antigravity-cli/antigravity-oauth-token-unified`, its session markers, and `.config/antigravity/credential-user-scope`, as well as the legacy `antigravity-oauth-token` file) and symlinked into each agent's isolated `HOME`. Setting `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true` and `SSH_CONNECTION` ensures headless file-based storage rather than D-Bus keyring lookup, so your sign-in persists across add-on restarts and updates.
 
 ---
 

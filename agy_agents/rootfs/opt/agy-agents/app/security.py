@@ -13,7 +13,13 @@ from pathlib import Path
 from typing import Any
 
 from app.models import AgentConfig
-from app.store import AUTH_ENV_SSH, AgentStore, _atomic_write_text
+from app.store import (
+    AUTH_CREDENTIAL_REL_PATHS,
+    AUTH_ENV_SSH,
+    AUTH_LEGACY_TOKEN_REL_PATH,
+    AgentStore,
+    _atomic_write_text,
+)
 
 CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 TAG_ESCAPE_RE = re.compile(r"</?\s*untrusted_webhook_data\b[^>]*>", re.IGNORECASE)
@@ -25,6 +31,7 @@ BLOCKED_SECRET_OVERRIDES = frozenset(
         "PATH",
         "HOME",
         "TMPDIR",
+        "XDG_CONFIG_HOME",
         "LD_PRELOAD",
         "LD_LIBRARY_PATH",
         "PYTHONPATH",
@@ -45,6 +52,7 @@ BLOCKED_SECRET_OVERRIDES = frozenset(
         "AGY_MEDIA_DIR",
         "AGY_BACKUP_DIR",
         "AGY_ALLOW_DANGEROUS_HA",
+        "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
         "SSH_CONNECTION",
     }
 )
@@ -421,27 +429,43 @@ def _render_mcp_config(
 
 
 def ensure_auth_symlink(store: AgentStore, agent_home: Path) -> Path:
-    """Symlink an agent's OAuth token file to the canonical shared auth token."""
-    target_dir = agent_home / ".gemini" / "antigravity-cli"
-    target_dir.mkdir(parents=True, exist_ok=True)
-    link_path = target_dir / "antigravity-oauth-token"
-    canonical = store.auth_token_path.resolve()
-    if link_path.is_symlink():
-        try:
-            if link_path.resolve() == canonical:
-                return link_path
-        except OSError:
-            pass
-        link_path.unlink()
-    elif link_path.exists():
-        # Preserve unexpected regular file by letting runner sync it back if needed;
-        # during initial setup replace only if canonical exists and is newer/present.
+    """Symlink an agent's OAuth credential files to the canonical shared auth store."""
+    has_unified = store.auth_unified_token_path.exists()
+    for rel in AUTH_CREDENTIAL_REL_PATHS:
+        canonical = (store.auth_home / rel).resolve(strict=False)
+        link_path = agent_home / rel
+        link_path.parent.mkdir(parents=True, exist_ok=True)
+        with contextlib.suppress(OSError):
+            os.chmod(link_path.parent, 0o700)
+
         if canonical.exists():
+            if link_path.is_symlink():
+                try:
+                    if link_path.resolve(strict=False) == canonical:
+                        continue
+                except OSError:
+                    pass
+                link_path.unlink()
+            elif link_path.exists():
+                link_path.unlink()
+            os.symlink(str(canonical), str(link_path))
+        elif rel == AUTH_LEGACY_TOKEN_REL_PATH and not has_unified:
+            if link_path.is_symlink():
+                try:
+                    if link_path.resolve(strict=False) == canonical:
+                        continue
+                except OSError:
+                    pass
+                link_path.unlink()
+            elif link_path.exists():
+                continue
+            os.symlink(str(canonical), str(link_path))
+        elif link_path.is_symlink():
             link_path.unlink()
-        else:
-            return link_path
-    os.symlink(str(canonical), str(link_path))
-    return link_path
+
+    if has_unified:
+        return agent_home / AUTH_CREDENTIAL_REL_PATHS[0]
+    return agent_home / AUTH_LEGACY_TOKEN_REL_PATH
 
 
 def _build_scrubbed_env(
@@ -460,6 +484,7 @@ def _build_scrubbed_env(
         "TERM": "xterm-256color",
         "TMPDIR": str(tmp_dir),
         "SSH_CONNECTION": AUTH_ENV_SSH,
+        "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "true",
         "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
         "AGY_AGENT_ID": agent.id,
         "AGY_TRUST_TIER": agent.trust_tier,
@@ -510,8 +535,19 @@ def prepare_agent_runtime(agent: AgentConfig, store: AgentStore) -> PreparedRunt
     gemini_dir = home_dir / ".gemini"
     cli_dir = gemini_dir / "antigravity-cli"
     config_dir = gemini_dir / "config"
+    xdg_config_dir = home_dir / ".config"
+    antigravity_config_dir = xdg_config_dir / "antigravity"
 
-    for d in (workspace_dir, home_dir, tmp_dir, gemini_dir, cli_dir, config_dir):
+    for d in (
+        workspace_dir,
+        home_dir,
+        tmp_dir,
+        gemini_dir,
+        cli_dir,
+        config_dir,
+        xdg_config_dir,
+        antigravity_config_dir,
+    ):
         d.mkdir(parents=True, exist_ok=True)
         with contextlib.suppress(OSError):
             os.chmod(d, 0o700)

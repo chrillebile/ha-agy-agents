@@ -239,15 +239,19 @@ def test_security_sanitizer_and_env_scrubber(
             "GEMINI_API_KEY": "spoofed-key",
             "LD_PRELOAD": "/tmp/evil.so",
             "AGY_TRUST_TIER": "ha-admin",
+            "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "false",
+            "XDG_CONFIG_HOME": "/tmp/spoofed-xdg",
         },
     )
     rt = prepare_agent_runtime(store.get_agent_config("sec-agent"), store)
     assert "SUPERVISOR_TOKEN" not in rt.env
     assert "GEMINI_API_KEY" not in rt.env
     assert "LD_PRELOAD" not in rt.env
+    assert "XDG_CONFIG_HOME" not in rt.env
     assert rt.env["AGY_TRUST_TIER"] == "restricted"
     assert rt.env["UNIFI_API_KEY"] == "unifi-key-ok"
     assert rt.env["SSH_CONNECTION"] == "127.0.0.1 1 127.0.0.1 22"
+    assert rt.env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == "true"
     assert rt.env["AGY_CLI_DISABLE_AUTO_UPDATE"] == "true"
 
     # hooks.json sits in $HOME/.gemini/config/hooks.json (never settings.json)
@@ -343,6 +347,114 @@ def test_runner_exec_syncback_ephemeral_and_concurrency(
     elapsed, (r1, r2) = asyncio.run(_run_pair())
     assert r1.status == "SUCCESS" and r2.status == "SUCCESS"
     assert elapsed >= 0.45
+
+
+def test_unified_oauth_symlinks_syncback_and_auth_status(
+    temp_env: AppConfig, tmp_path: Path
+) -> None:
+    from app.runner import _auth_cli_env
+
+    store = AgentStore(temp_env)
+    # Create only unified OAuth files (no legacy antigravity-oauth-token)
+    unified_token = store.auth_unified_token_path
+    unified_session = (
+        store.auth_home / ".gemini" / "antigravity-cli" / "antigravity-oauth-token-unified-session"
+    )
+    root_unified_session = store.auth_home / ".gemini" / "antigravity-unified-session"
+    cred_scope = store.auth_home / ".config" / "antigravity" / "credential-user-scope"
+
+    unified_token.write_text('{"access_token":"unified-initial"}', encoding="utf-8")
+    unified_session.write_bytes(b"")
+    root_unified_session.write_bytes(b"")
+    cred_scope.write_text("consumer\n", encoding="utf-8")
+
+    assert not store.auth_token_path.exists()
+    assert store.has_auth_token_file() is True
+
+    store.create_agent(_make_agent("sec", trust_tier="restricted"), prompt="Security rules")
+
+    # Plant a stale legacy symlink to ensure it gets cleaned up when unified token is active
+    stale_legacy = (
+        store.agent_dir("sec") / "home" / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
+    )
+    stale_legacy.parent.mkdir(parents=True, exist_ok=True)
+    stale_legacy.symlink_to(store.auth_token_path.resolve(strict=False))
+
+    rt = prepare_agent_runtime(store.get_agent_config("sec"), store)
+    assert rt.env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == "true"
+    assert _auth_cli_env(temp_env, store.auth_home)["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == "true"
+
+    # All 4 unified credential files are symlinked into the isolated agent home
+    for rel, canonical in (
+        (".gemini/antigravity-cli/antigravity-oauth-token-unified", unified_token),
+        (".gemini/antigravity-cli/antigravity-oauth-token-unified-session", unified_session),
+        (".gemini/antigravity-unified-session", root_unified_session),
+        (".config/antigravity/credential-user-scope", cred_scope),
+    ):
+        link = rt.home_dir / rel
+        assert link.is_symlink(), f"Expected symlink for {rel}"
+        assert link.resolve() == canonical.resolve()
+
+    # Stale legacy symlink was removed
+    assert not stale_legacy.exists() and not stale_legacy.is_symlink()
+
+    ha_client = HAClient(temp_env)
+    runner = AgentRunner(temp_env, store, ha_client)
+
+    auth_status = asyncio.run(runner.get_auth_status())
+    assert auth_status.token_file_present is True
+    assert auth_status.authenticated is True
+
+    # Simulate atomic rename refresh of unified token during run
+    trace_file = tmp_path / "unified_trace.jsonl"
+    store.update_secrets(
+        "sec",
+        {
+            "FAKE_AGY_TRACE": str(trace_file),
+            "FAKE_AGY_REFRESH_UNIFIED_TOKEN": '{"access_token":"unified-refreshed"}',
+            "FAKE_AGY_TOUCH_UNIFIED_SESSION": "1",
+        },
+    )
+    rec = asyncio.run(
+        runner.run_agent("sec", "Check unified auth", trigger_type="test", dry_run_notify=True)
+    )
+    assert rec.status == "SUCCESS"
+    assert (
+        json.loads(unified_token.read_text(encoding="utf-8"))["access_token"] == "unified-refreshed"
+    )
+    agent_unified = (
+        store.agent_dir("sec")
+        / "home"
+        / ".gemini"
+        / "antigravity-cli"
+        / "antigravity-oauth-token-unified"
+    )
+    assert agent_unified.is_symlink()
+    agent_session = (
+        store.agent_dir("sec")
+        / "home"
+        / ".gemini"
+        / "antigravity-cli"
+        / "antigravity-oauth-token-unified-session"
+    )
+    assert agent_session.is_symlink()
+    assert unified_session.exists() and unified_session.stat().st_size == 0
+
+    # Verify zero-duration error envelope preserves positive wall-clock duration
+    store.update_secrets(
+        "sec",
+        {
+            "FAKE_AGY_FAIL": "1",
+            "FAKE_AGY_ERROR_ZERO_DURATION": "1",
+            "FAKE_AGY_SLEEP": "0.05",
+        },
+        delete_keys=["FAKE_AGY_REFRESH_UNIFIED_TOKEN", "FAKE_AGY_TOUCH_UNIFIED_SESSION"],
+    )
+    err_rec = asyncio.run(
+        runner.run_agent("sec", "Trigger error", trigger_type="test", dry_run_notify=True)
+    )
+    assert err_rec.status == "ERROR"
+    assert err_rec.duration_seconds > 0
 
 
 def test_ha_client_severity_filtering_and_fp_suppression(

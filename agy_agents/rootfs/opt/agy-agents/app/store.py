@@ -33,6 +33,21 @@ from app.models import (
 )
 
 AUTH_ENV_SSH = "127.0.0.1 1 127.0.0.1 22"
+AUTH_LEGACY_TOKEN_REL_PATH = ".gemini/antigravity-cli/antigravity-oauth-token"
+AUTH_UNIFIED_TOKEN_REL_PATH = ".gemini/antigravity-cli/antigravity-oauth-token-unified"
+AUTH_CREDENTIAL_REL_PATHS: tuple[str, ...] = (
+    AUTH_UNIFIED_TOKEN_REL_PATH,
+    ".gemini/antigravity-cli/antigravity-oauth-token-unified-session",
+    AUTH_LEGACY_TOKEN_REL_PATH,
+    ".gemini/antigravity-unified-session",
+    ".config/antigravity/credential-user-scope",
+)
+AUTH_NON_EMPTY_TOKEN_REL_PATHS: frozenset[str] = frozenset(
+    {
+        AUTH_UNIFIED_TOKEN_REL_PATH,
+        AUTH_LEGACY_TOKEN_REL_PATH,
+    }
+)
 
 
 def utc_now_iso() -> str:
@@ -161,15 +176,18 @@ class AgentStore:
         self.data_dir = config.data_dir.resolve()
         self.agents_dir = self.data_dir / "agents"
         self.auth_home = self.data_dir / ".auth" / "home"
-        self.auth_token_path = (
-            self.auth_home / ".gemini" / "antigravity-cli" / ("antigravity-oauth-token")
-        )
+        self.auth_token_path = self.auth_home / AUTH_LEGACY_TOKEN_REL_PATH
+        self.auth_unified_token_path = self.auth_home / AUTH_UNIFIED_TOKEN_REL_PATH
         self.bearer_token_path = self.data_dir / "bearer_token"
         self.templates_marker = self.data_dir / ".templates_initialized"
         self.db_path = self.data_dir / "agy_agents.db"
         self._db_lock = threading.RLock()
         self.ensure_layout()
         self._init_db()
+
+    def has_auth_token_file(self) -> bool:
+        """Return True if either unified or legacy agy OAuth token file exists."""
+        return self.auth_unified_token_path.is_file() or self.auth_token_path.is_file()
 
     def ensure_layout(self) -> None:
         """Create required base directories with restrictive permissions."""
@@ -178,6 +196,8 @@ class AgentStore:
             (self.agents_dir, 0o700),
             (self.auth_home / ".gemini" / "antigravity-cli", 0o700),
             (self.auth_home / ".gemini" / "config", 0o700),
+            (self.auth_home / ".config", 0o700),
+            (self.auth_home / ".config" / "antigravity", 0o700),
             (self.config.backup_dir, 0o700),
         ):
             directory.mkdir(parents=True, exist_ok=True)

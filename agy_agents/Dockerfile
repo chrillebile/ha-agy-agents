@@ -18,12 +18,15 @@ LABEL \
     org.opencontainers.image.description="Isolated multi-agent Google Antigravity CLI add-on for Home Assistant" \
     org.opencontainers.image.source="https://github.com/chrillebile/ha-agy-agents"
 
+# Boolean flag (not a secret); substring "TOKEN" triggers hadolint DL3064
+# hadolint ignore=DL3064
 ENV \
     LANG="C.UTF-8" \
     LC_ALL="C.UTF-8" \
     PIP_NO_CACHE_DIR="1" \
     PYTHONDONTWRITEBYTECODE="1" \
     PYTHONUNBUFFERED="1" \
+    AGY_CLI_FORCE_FILE_TOKEN_STORAGE="true" \
     AGY_CLI_DISABLE_AUTO_UPDATE="true" \
     PATH="/opt/agy-venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
