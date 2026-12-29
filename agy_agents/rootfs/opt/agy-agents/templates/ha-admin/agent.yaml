@@ -1,9 +1,10 @@
 id: ha-admin
 name: HA Engineer
 description: >-
-  Full Home Assistant engineer with /homeassistant workspace access, HA MCP integration,
-  pre-edit YAML backups, and Tier-3 safety guards blocking lock unlocks, alarm disarms,
-  core file deletions, and host reboots.
+  Full Home Assistant engineer with hai-mcp (19 UI/API engineering tools), 6 bundled HA skills,
+  live topology sync (context/home_map.md), 90-day rotating backups under /data/backups/,
+  /homeassistant workspace access, and Tier-3 safety guards blocking lock unlocks, alarm disarms,
+  security covers, deletions, and host reboots.
 trust_tier: ha-admin
 enabled: true
 model: ""

@@ -61,7 +61,8 @@ jobs:
             agy_agents/rootfs/etc/s6-overlay/scripts/init-agy-agents.sh \
             agy_agents/rootfs/etc/s6-overlay/s6-rc.d/*/run \
             agy_agents/rootfs/etc/s6-overlay/s6-rc.d/*/finish \
-            agy_agents/rootfs/opt/agy-agents/bin/agy-login-shell.sh
+            agy_agents/rootfs/opt/agy-agents/bin/agy-login-shell.sh \
+            agy_agents/rootfs/opt/agy-agents/bin/hai-mcp
 
       - name: Validate YAML and JSON configuration files
         run: |

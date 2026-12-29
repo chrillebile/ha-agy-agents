@@ -86,6 +86,7 @@ def test_s6_overlay_v3_layout_and_scripts() -> None:
         s6_rc / "ttyd" / "run",
         s6_rc / "ttyd" / "finish",
         ROOTFS / "opt" / "agy-agents" / "bin" / "agy-login-shell.sh",
+        ROOTFS / "opt" / "agy-agents" / "bin" / "hai-mcp",
     ]
     tool_scripts = sorted(TOOLS_DIR.glob("*.py"))
     assert tool_scripts
@@ -124,6 +125,7 @@ def test_dockerfile_and_workflows() -> None:
     assert "AGY_CLI_FORCE_FILE_TOKEN_STORAGE" in dockerfile
     assert "AGY_CLI_DISABLE_AUTO_UPDATE" in dockerfile
     assert "chmod a+x" in dockerfile
+    assert "/opt/agy-agents/bin/hai-mcp" in dockerfile
 
     import re
 

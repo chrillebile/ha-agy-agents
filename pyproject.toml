@@ -29,6 +29,7 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S103", "S108", "S110", "S311", "ASYNC110", "ASYNC230", "ASYNC220"]
 "agy_agents/rootfs/opt/agy-agents/tools/unifi_readonly.py" = ["S501"]  # configurable TLS verify for self-signed UCG-Max
+"agy_agents/rootfs/opt/agy-agents/hai/client.py" = ["S501"]  # configurable TLS verify via HA_VERIFY_SSL
 
 [tool.ruff.format]
 quote-style = "double"
