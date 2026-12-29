@@ -36,6 +36,9 @@ def test_repository_and_addon_config_yaml() -> None:
     assert len(cfg["backup_exclude"]) >= 1
     assert cfg["homeassistant_api"] is True
     assert cfg["hassio_api"] is True
+    assert "agents/*/remote_control.log" in cfg["backup_exclude"]
+    assert cfg["options"]["max_remote_control_agents"] == 3
+    assert cfg["schema"]["max_remote_control_agents"] == "int(0,10)"
     assert set(cfg["options"].keys()) == set(cfg["schema"].keys())
 
 
@@ -69,6 +72,7 @@ def test_s6_overlay_v3_layout_and_scripts() -> None:
 
     init_script = (S6_ROOT / "scripts" / "init-agy-agents.sh").read_text(encoding="utf-8")
     assert "/run/s6/container_environment/AGY_LOG_LEVEL" in init_script
+    assert "/run/s6/container_environment/MAX_REMOTE_CONTROL_AGENTS" in init_script
     assert "> /run/s6/container_environment/LOG_LEVEL" not in init_script
     assert "/run/s6/container_environment/AGY_CLI_FORCE_FILE_TOKEN_STORAGE" in init_script
     assert "antigravity-oauth-token-unified" in init_script

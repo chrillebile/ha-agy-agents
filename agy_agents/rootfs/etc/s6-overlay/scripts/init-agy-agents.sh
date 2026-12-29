@@ -35,6 +35,7 @@ chmod 600 /data/bearer_token
 
 # Export add-on options for downstream s6-rc services
 MAX_CONCURRENT_RUNS="$(bashio::config 'max_concurrent_runs' '2')"
+MAX_REMOTE_CONTROL_AGENTS="$(bashio::config 'max_remote_control_agents' '3')"
 DEFAULT_TIMEOUT_SECONDS="$(bashio::config 'default_timeout_seconds' '180')"
 DEFAULT_MODEL=""
 if bashio::config.has_value 'default_model'; then
@@ -44,6 +45,7 @@ AGY_LOG_LEVEL="$(bashio::config 'log_level' 'info')"
 
 mkdir -p /run/s6/container_environment
 printf '%s' "${MAX_CONCURRENT_RUNS}" > /run/s6/container_environment/MAX_CONCURRENT_RUNS
+printf '%s' "${MAX_REMOTE_CONTROL_AGENTS}" > /run/s6/container_environment/MAX_REMOTE_CONTROL_AGENTS
 printf '%s' "${DEFAULT_TIMEOUT_SECONDS}" > /run/s6/container_environment/DEFAULT_TIMEOUT_SECONDS
 printf '%s' "${DEFAULT_MODEL}" > /run/s6/container_environment/DEFAULT_MODEL
 printf '%s' "${AGY_LOG_LEVEL}" > /run/s6/container_environment/AGY_LOG_LEVEL

@@ -10,6 +10,8 @@ import json
 import logging
 import uuid
 import zlib
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +41,7 @@ from app.models import (
     TestRunRequest,
     validate_agent_id,
 )
+from app.remote_control import RemoteControlError, RemoteControlManager
 from app.runner import AgentRunner
 from app.security import build_untrusted_prompt, sanitize_webhook_payload, summarize_input
 from app.store import AgentStore, AppConfig
@@ -183,9 +186,46 @@ def create_ingress_app(
     dedup: DedupCache,
     runner: AgentRunner,
     ha_client: HAClient,
+    remote_control: RemoteControlManager | None = None,
 ) -> FastAPI:
     """Create the Ingress-only management UI, CRUD API, and ttyd proxy."""
-    app = FastAPI(title="ha-agy-agents Ingress UI", docs_url=None, redoc_url=None)
+    rc_manager = remote_control or RemoteControlManager(
+        config=config,
+        store=store,
+        auth_sync_lock=runner._auth_sync_lock,
+    )
+    if remote_control is None:
+        runner.set_remote_control_checker(rc_manager.is_running)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        await rc_manager.reconcile_startup()
+        try:
+            yield
+        finally:
+            await rc_manager.stop_all()
+
+    app = FastAPI(
+        title="ha-agy-agents Ingress UI",
+        docs_url=None,
+        redoc_url=None,
+        lifespan=lifespan,
+    )
+    app.state.remote_control = rc_manager
+
+    def _enrich_summary(summary: Any) -> dict[str, Any]:
+        payload = summary.model_dump(mode="json")
+        payload["remote_control_status"] = rc_manager.get_status(summary.config).model_dump(
+            mode="json"
+        )
+        return payload
+
+    def _enrich_detail(detail: Any) -> dict[str, Any]:
+        payload = detail.model_dump(mode="json")
+        payload["remote_control_status"] = rc_manager.get_status(detail.config).model_dump(
+            mode="json"
+        )
+        return payload
 
     @app.middleware("http")
     async def enforce_ingress_source(request: Request, call_next: Any) -> Response:
@@ -214,8 +254,15 @@ def create_ingress_app(
 
     @app.get("/api/agents")
     async def list_agents() -> dict[str, Any]:
-        agents = [a.model_dump(mode="json") for a in store.list_agents()]
-        return {"agents": agents, "stats": store.get_stats()}
+        agents = [_enrich_summary(a) for a in store.list_agents()]
+        return {
+            "agents": agents,
+            "stats": store.get_stats(),
+            "remote_control": {
+                "active_count": rc_manager.active_count,
+                "max_remote_control_agents": config.max_remote_control_agents,
+            },
+        }
 
     @app.get("/api/agents/{agent_id}")
     async def get_agent(agent_id: str) -> dict[str, Any]:
@@ -225,7 +272,7 @@ def create_ingress_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return detail.model_dump(mode="json")
+        return _enrich_detail(detail)
 
     @app.post("/api/agents", status_code=201)
     async def create_agent(body: AgentCreateRequest) -> dict[str, Any]:
@@ -241,7 +288,8 @@ def create_ingress_app(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except (ValueError, FileNotFoundError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return detail.model_dump(mode="json")
+        await rc_manager.sync_agent(detail.config)
+        return _enrich_detail(detail)
 
     @app.put("/api/agents/{agent_id}")
     async def update_agent(agent_id: str, body: AgentUpdateRequest) -> dict[str, Any]:
@@ -258,7 +306,11 @@ def create_ingress_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return detail.model_dump(mode="json")
+        await rc_manager.sync_agent(
+            detail.config,
+            force_restart=rc_manager.is_running(detail.config.id),
+        )
+        return _enrich_detail(detail)
 
     @app.post("/api/agents/{agent_id}/clone", status_code=201)
     async def clone_agent(agent_id: str, body: AgentCloneRequest) -> dict[str, Any]:
@@ -270,17 +322,24 @@ def create_ingress_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return detail.model_dump(mode="json")
+        return _enrich_detail(detail)
 
     @app.delete("/api/agents/{agent_id}")
     async def delete_agent(agent_id: str) -> dict[str, Any]:
         try:
-            store.delete_agent(agent_id)
+            safe_id = validate_agent_id(agent_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not store.agent_exists(safe_id):
+            raise HTTPException(status_code=404, detail=f"Agent {safe_id!r} not found")
+        await rc_manager.stop(safe_id)
+        try:
+            store.delete_agent(safe_id)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return {"deleted": True, "agent_id": agent_id}
+        return {"deleted": True, "agent_id": safe_id}
 
     @app.put("/api/agents/{agent_id}/secrets")
     async def update_secrets(agent_id: str, body: SecretsUpdateRequest) -> dict[str, Any]:
@@ -290,7 +349,61 @@ def create_ingress_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if rc_manager.is_running(agent_id):
+            with contextlib.suppress(RemoteControlError):
+                await rc_manager.restart(agent_id)
         return {"agent_id": agent_id, "secret_keys": [m.model_dump(mode="json") for m in masked]}
+
+    # ------------------------------------------------------------------
+    # Remote Control (Ingress-only; never exposed on Trigger API :8120)
+    # ------------------------------------------------------------------
+
+    @app.get("/api/remote-control")
+    async def list_remote_control() -> dict[str, Any]:
+        return {
+            "sessions": [s.model_dump(mode="json") for s in rc_manager.list_statuses()],
+            "active_count": rc_manager.active_count,
+            "max_remote_control_agents": config.max_remote_control_agents,
+        }
+
+    @app.post("/api/agents/{agent_id}/remote-control/start")
+    async def start_remote_control(agent_id: str) -> dict[str, Any]:
+        try:
+            safe_id = validate_agent_id(agent_id)
+            rc_status = await rc_manager.start(safe_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except RemoteControlError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        return rc_status.model_dump(mode="json")
+
+    @app.post("/api/agents/{agent_id}/remote-control/stop")
+    async def stop_remote_control(agent_id: str) -> dict[str, Any]:
+        try:
+            safe_id = validate_agent_id(agent_id)
+            if not store.agent_exists(safe_id):
+                raise FileNotFoundError(f"Agent {safe_id!r} not found")
+            rc_status = await rc_manager.stop(safe_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return rc_status.model_dump(mode="json")
+
+    @app.post("/api/agents/{agent_id}/remote-control/restart")
+    async def restart_remote_control(agent_id: str) -> dict[str, Any]:
+        try:
+            safe_id = validate_agent_id(agent_id)
+            rc_status = await rc_manager.restart(safe_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except RemoteControlError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        return rc_status.model_dump(mode="json")
 
     @app.get("/api/agents/{agent_id}/snippets")
     async def agent_snippets(agent_id: str) -> dict[str, str]:
@@ -401,6 +514,8 @@ def create_ingress_app(
             "bearer_token_masked": _mask_token(token),
             "trigger_port": config.trigger_port,
             "max_concurrent_runs": config.max_concurrent_runs,
+            "max_remote_control_agents": config.max_remote_control_agents,
+            "active_remote_control_count": rc_manager.active_count,
         }
 
     @app.get("/api/system/models")

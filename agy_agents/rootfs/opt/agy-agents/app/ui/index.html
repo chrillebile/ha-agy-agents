@@ -165,7 +165,16 @@
                     <input id="f-dangerous-ha" type="checkbox" />
                     <span>Allow dangerous HA actions (override Tier-3 guard)</span>
                   </label>
+                  <label class="toggle-item">
+                    <input id="f-rc-enabled" type="checkbox" />
+                    <span>Enable Antigravity Remote Control (steer from web &amp; mobile)</span>
+                  </label>
+                  <label class="toggle-item is-hidden" id="wrap-rc-autostart">
+                    <input id="f-rc-autostart" type="checkbox" checked />
+                    <span>Auto-start Remote Control on add-on boot</span>
+                  </label>
                 </div>
+                <div class="span-2 tier-callout is-hidden" id="rc-callout"></div>
               </div>
             </div>
 
@@ -430,6 +439,7 @@
                 <div><dt>Detail</dt><dd id="sys-auth-detail">—</dd></div>
                 <div><dt>Token File</dt><dd id="sys-token-file">—</dd></div>
                 <div><dt>Max Concurrent Runs</dt><dd id="sys-concurrency">—</dd></div>
+                <div><dt>Remote Control</dt><dd id="sys-rc-summary">—</dd></div>
               </dl>
             </div>
 

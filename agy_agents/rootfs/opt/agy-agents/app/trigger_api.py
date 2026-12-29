@@ -54,6 +54,7 @@ def _serialize_integration_agent(summary: AgentSummary) -> dict[str, Any]:
         "trust_tier": cfg.trust_tier,
         "enabled": cfg.enabled,
         "webhook_enabled": cfg.webhook_enabled,
+        "remote_control_enabled": cfg.remote_control.enabled,
         "model": cfg.model,
         "effort": cfg.effort,
         "timeout_seconds": cfg.timeout_seconds,

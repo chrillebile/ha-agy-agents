@@ -10,6 +10,7 @@ import re
 import shutil
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -140,6 +141,20 @@ def _extract_json_object(text: str) -> dict[str, Any] | None:
     return last_obj
 
 
+def sync_back_oauth_token(store: AgentStore, agent_home: Path) -> None:
+    """If `agy` refreshed any OAuth file via atomic rename, sync it back and relink."""
+    for rel in AUTH_CREDENTIAL_REL_PATHS:
+        link_path = agent_home / rel
+        canonical = (store.auth_home / rel).resolve(strict=False)
+        if link_path.exists() and not link_path.is_symlink():
+            refreshed = link_path.read_bytes()
+            if refreshed or rel not in AUTH_NON_EMPTY_TOKEN_REL_PATHS:
+                _atomic_write_bytes(canonical, refreshed, mode=0o600)
+            link_path.unlink()
+            if canonical.exists():
+                os.symlink(str(canonical), str(link_path))
+
+
 class AgentRunner:
     """Executes Antigravity CLI runs with strict per-agent isolation and concurrency caps."""
 
@@ -158,6 +173,11 @@ class AgentRunner:
         self._active_runs = 0
         self._status_cache_lock = asyncio.Lock()
         self._status_cache: tuple[float, AuthStatus, UsageReport] | None = None
+        self._is_remote_control_active: Callable[[str], bool] | None = None
+
+    def set_remote_control_checker(self, checker: Callable[[str], bool] | None) -> None:
+        """Register callback returning True if an agent has an active Remote Control session."""
+        self._is_remote_control_active = checker
 
     @property
     def active_runs(self) -> int:
@@ -205,26 +225,20 @@ class AgentRunner:
     async def _sync_back_oauth_token(self, agent_home: Path) -> None:
         """If `agy` refreshed any OAuth file via atomic rename, sync it back and relink."""
         async with self._auth_sync_lock:
-            for rel in AUTH_CREDENTIAL_REL_PATHS:
-                link_path = agent_home / rel
-                canonical = (self.store.auth_home / rel).resolve(strict=False)
-                if link_path.exists() and not link_path.is_symlink():
-                    refreshed = link_path.read_bytes()
-                    if refreshed or rel not in AUTH_NON_EMPTY_TOKEN_REL_PATHS:
-                        _atomic_write_bytes(canonical, refreshed, mode=0o600)
-                    link_path.unlink()
-                    if canonical.exists():
-                        os.symlink(str(canonical), str(link_path))
+            sync_back_oauth_token(self.store, agent_home)
 
     @staticmethod
     def _cleanup_ephemeral(
         agent_home: Path,
         tmp_dir: Path,
         workspace_dir: Path | None = None,
+        *,
+        preserve_brain: bool = False,
     ) -> None:
-        brain_dir = agent_home / ".gemini" / "antigravity-cli" / "brain"
-        if brain_dir.exists():
-            shutil.rmtree(brain_dir, ignore_errors=True)
+        if not preserve_brain:
+            brain_dir = agent_home / ".gemini" / "antigravity-cli" / "brain"
+            if brain_dir.exists():
+                shutil.rmtree(brain_dir, ignore_errors=True)
         if tmp_dir.exists():
             for child in tmp_dir.iterdir():
                 if child.is_dir():
@@ -404,10 +418,15 @@ class AgentRunner:
                     with contextlib.suppress(OSError):
                         await self._sync_back_oauth_token(runtime.home_dir)
                     if agent.ephemeral:
+                        preserve_brain = bool(
+                            self._is_remote_control_active
+                            and self._is_remote_control_active(agent.id)
+                        )
                         self._cleanup_ephemeral(
                             runtime.home_dir,
                             runtime.agent_dir / "tmp",
                             workspace_dir=runtime.agent_dir / "workspace",
+                            preserve_brain=preserve_brain,
                         )
 
             updated = self.store.update_run(

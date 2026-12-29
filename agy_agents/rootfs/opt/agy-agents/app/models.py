@@ -12,6 +12,9 @@ Severity = Literal["info", "low", "medium", "high", "critical"]
 EffortLevel = Literal["", "low", "medium", "high", "xhigh"]
 RunStatus = Literal["QUEUED", "RUNNING", "SUCCESS", "ERROR", "TIMEOUT", "DEDUPLICATED"]
 TriggerType = Literal["webhook", "api", "test"]
+RemoteControlState = Literal[
+    "disabled", "stopped", "starting", "connected", "reconnecting", "error"
+]
 
 SEVERITY_RANK: dict[str, int] = {
     "info": 0,
@@ -90,6 +93,30 @@ class NotificationConfig(BaseModel):
         return cleaned
 
 
+class RemoteControlConfig(BaseModel):
+    """Per-agent opt-in Antigravity Remote Control configuration."""
+
+    enabled: bool = False
+    auto_start: bool = True
+
+
+class RemoteControlStatus(BaseModel):
+    """Live runtime status for a per-agent PTY-supervised Remote Control session."""
+
+    agent_id: str
+    enabled: bool = False
+    auto_start: bool = True
+    running: bool = False
+    status: RemoteControlState = "disabled"
+    instance_id: str = ""
+    hostname: str = ""
+    url: str = ""
+    pid: int | None = None
+    started_at: str | None = None
+    last_error: str | None = None
+    restart_count: int = 0
+
+
 class AgentConfig(BaseModel):
     """Persisted configuration stored in /data/agents/<id>/agent.yaml."""
 
@@ -107,6 +134,7 @@ class AgentConfig(BaseModel):
     permissions: PermissionsConfig = Field(default_factory=PermissionsConfig)
     dedup: DedupConfig = Field(default_factory=DedupConfig)
     notifications: NotificationConfig = Field(default_factory=NotificationConfig)
+    remote_control: RemoteControlConfig = Field(default_factory=RemoteControlConfig)
     webhook_enabled: bool = True
     allow_dangerous_ha: bool = False
     sample_payload: dict[str, Any] | None = None
@@ -147,6 +175,7 @@ class AgentSummary(BaseModel):
     config: AgentConfig
     secret_keys: list[MaskedSecret] = Field(default_factory=list)
     last_run: RunRecord | None = None
+    remote_control_status: RemoteControlStatus | None = None
 
 
 class AgentDetail(BaseModel):
@@ -158,6 +187,7 @@ class AgentDetail(BaseModel):
     json_schema: dict[str, Any] | None = None
     secret_keys: list[MaskedSecret] = Field(default_factory=list)
     last_run: RunRecord | None = None
+    remote_control_status: RemoteControlStatus | None = None
 
 
 class AgentCreateRequest(BaseModel):

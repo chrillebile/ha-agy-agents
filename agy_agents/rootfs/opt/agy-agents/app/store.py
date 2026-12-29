@@ -25,6 +25,7 @@ from app.models import (
     AgentDetail,
     AgentSummary,
     MaskedSecret,
+    RemoteControlConfig,
     RunRecord,
     RunStatus,
     TemplateInfo,
@@ -100,6 +101,7 @@ class AppConfig:
     supervisor_token: str
     ingress_allow_all: bool
     python_bin: str
+    max_remote_control_agents: int = 3
 
     @classmethod
     def from_env(cls) -> AppConfig:
@@ -127,6 +129,9 @@ class AppConfig:
             ingress_allow_all=os.environ.get("INGRESS_ALLOW_ALL", "").lower()
             in {"1", "true", "yes"},
             python_bin=os.environ.get("AGY_PYTHON_BIN", "") or _default_python_bin(),
+            max_remote_control_agents=max(
+                0, min(10, int(os.environ.get("MAX_REMOTE_CONTROL_AGENTS", "3")))
+            ),
         )
 
 
@@ -591,7 +596,12 @@ class AgentStore:
         if self.agent_exists(new_id):
             raise FileExistsError(f"Agent {new_id!r} already exists")
         cloned_cfg = src.config.model_copy(
-            update={"id": new_id, "name": new_name, "template_source": source_id}
+            update={
+                "id": new_id,
+                "name": new_name,
+                "template_source": source_id,
+                "remote_control": RemoteControlConfig(enabled=False, auto_start=True),
+            }
         )
         self._write_agent_files(
             cfg=cloned_cfg,
