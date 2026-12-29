@@ -73,9 +73,14 @@ Choose either option:
 #### Option A — Zero Exposed Ports (Recommended)
 Keep `8120/tcp` unmapped and let Home Assistant receive the webhook first, then relay it to the add-on over the internal Docker network:
 
-1. In Home Assistant, create a webhook automation targeting `/api/webhook/<your-random-id>`.
-2. Forward `trigger.json` to `http://<addon-hostname>:8120/api/webhooks/security` using the `rest_command` shown below.
-3. Point UniFi **Alarm Manager → Webhook** at `http://<ha-ip>:8123/api/webhook/<your-random-id>` (Custom Webhook, `POST`).
+1. In Home Assistant, create a webhook automation targeting `/api/webhook/<your-random-id>` using either **`agy_agents.webhook`** (with the companion integration, recommended) or **`rest_command.agy_security_webhook`** below.
+2. In **UniFi Network** on your Cloud Gateway Max, open **Alarm Manager → Create Alarm**:
+   - **Trigger:** **Security → Intrusion Prevention / Threat Detected** (and optionally **Honeypot** or **Suspicious Activity**).
+   - **Scope:** Select your gateway / network-wide.
+   - **Action:** **Webhook → Custom Webhook** (`POST`, Default JSON) pointing to:
+     ```text
+     http://<ha-ip>:8123/api/webhook/<your-random-id>
+     ```
 
 #### Option B — Direct LAN Webhook (Optional Port Mapping)
 1. In the add-on **Network** settings, map container port `8120/tcp` to host port `8120` (restrict to your LAN firewall; do **not** expose to the internet).
@@ -95,6 +100,33 @@ The endpoint sanitizes untrusted strings, deduplicates noisy repeats (default 20
 
 ## Home Assistant YAML Examples
 
+### Recommended: Companion Integration (`agy_agents.webhook`)
+
+No `secrets.yaml` or `rest_command` required when `custom_components/agy_agents` is installed:
+
+```yaml
+# automations.yaml
+- id: unifi_alarm_manager_relay_integration
+  alias: "UniFi Threat → AGY Security Agent"
+  mode: parallel
+  max: 10
+  triggers:
+    - trigger: webhook
+      webhook_id: unifi_ips_alert_replace_me
+      allowed_methods:
+        - POST
+      local_only: true
+  actions:
+    - action: agy_agents.webhook
+      data:
+        agent_id: security
+        payload: >-
+          {{ trigger.json if trigger.json is defined and trigger.json is mapping
+             else {'raw': trigger.data | default('')} }}
+```
+
+### Alternative: YAML-only (`rest_command`)
+
 Find your exact `<addon-hostname>` on the add-on Info page (typically `<repo-hash>-agy-agents`, e.g. `local-agy-agents` for local installs).
 
 ### `secrets.yaml`
@@ -109,7 +141,7 @@ agy_agents_bearer: "Bearer agy_replace_with_your_token"
 
 ```yaml
 rest_command:
-  # Relay UniFi Alarm Manager JSON payloads (Option A)
+  # Relay UniFi Alarm Manager JSON payloads (Option A, YAML-only)
   agy_security_webhook:
     url: "http://<addon-hostname>:8120/api/webhooks/security"
     method: POST

@@ -4,7 +4,7 @@
 
 Run multiple **isolated Google Antigravity (`agy` CLI) agents** directly from Home Assistant automations and webhooks using your existing Antigravity subscription (no separate `GEMINI_API_KEY` billing). Includes a built-in Home Assistant Ingress Web UI to create, edit, clone, test, and delete agents without hand-editing container files.
 
-Supports both **`amd64`** and **`aarch64`** via multi-arch GHCR images (`ghcr.io/chrillebile/ha-agy-agents`).
+Supports both **`amd64`** and **`aarch64`** via multi-arch GHCR images (`ghcr.io/chrillebile/ha-agy-agents`). *(`amd64` is tested live on Home Assistant OS; `aarch64` is CI-built and not yet verified on physical ARM hardware.)*
 
 ---
 
@@ -48,9 +48,35 @@ Every agent runs in its own `/data/agents/<id>/` directory with isolated `HOME`,
 2. **Sign In Once:** Open **AGY Agents** in the sidebar → **System & Auth** → use the embedded terminal to run `agy login --no-browser` and complete Google OAuth. Verify **SIGNED IN** and quota bars.
 3. **Configure Secrets (e.g., UniFi Security Agent):** Edit **Security Analyst (UniFi IPS) → Secrets** and set `UNIFI_HOST`, `UNIFI_API_KEY` (dedicated View-Only local account, API v11.1.65), optional `UNIFI_VERIFY_SSL=false` or `UNIFI_CA_BUNDLE`, and optional `VT_API_KEY`.
 4. **Verify in Test Bench:** Open **Test Bench & Run History**, load the sample UniFi IPS alert JSON, run the test, and inspect the structured verdict JSON.
-5. **Connect Home Assistant:** Copy the Bearer token from **System & Auth** into `secrets.yaml` and wire a `rest_command` + automation (full UniFi Alarm Manager and HA guide in [agy_agents/DOCS.md](agy_agents/DOCS.md)).
+5. **Connect Home Assistant:** Relay UniFi Alarm Manager webhooks using the companion integration (`agy_agents.webhook`) or `rest_command` (full UniFi Alarm Manager and HA guide in [agy_agents/DOCS.md](agy_agents/DOCS.md)).
 
 ### Minimal Home Assistant YAML
+
+#### Option A — With Companion Integration (`agy_agents.webhook`, Recommended)
+
+No `secrets.yaml` or `rest_command` needed, and port `8120` stays unmapped:
+
+```yaml
+# automations.yaml
+- alias: "UniFi Threat → AGY Security Agent"
+  mode: parallel
+  max: 10
+  triggers:
+    - trigger: webhook
+      webhook_id: unifi_ips_threat_replace_with_random_id
+      allowed_methods:
+        - POST
+      local_only: true
+  actions:
+    - action: agy_agents.webhook
+      data:
+        agent_id: security
+        payload: >-
+          {{ trigger.json if trigger.json is defined and trigger.json is mapping
+             else {'raw': trigger.data | default('')} }}
+```
+
+#### Option B — YAML-only (`rest_command` + `agy_agent_completed`)
 
 ```yaml
 # configuration.yaml
@@ -125,3 +151,17 @@ PYTHONPATH=agy_agents/rootfs/opt/agy-agents python3 -m app.main
 ```
 
 Then open `http://127.0.0.1:8099` for the Web UI and run a smoke test against the real `agy` CLI from the Test Bench (or `POST http://127.0.0.1:8120/api/agents/security/run` with the Bearer token printed in `/tmp/ha-agy-dev/bearer_token`).
+
+---
+
+## Security & Disclaimer
+
+- **Security Policy:** See [SECURITY.md](SECURITY.md) for the security model and private vulnerability reporting via GitHub Security Advisories.
+- **Network Exposure:** Never expose port `8120` to the public internet. Keep `8120/tcp` unmapped (default) and relay webhooks through Home Assistant automations with `local_only: true`.
+- **Unofficial Project:** This is an independent, unofficial community project and is not affiliated with, endorsed by, or sponsored by Google, Ubiquiti, or Home Assistant / Nabu Casa. Use at your own risk — especially the optional `ha-admin` trust tier, which grants write access to `/homeassistant`.
+
+---
+
+## License
+
+MIT License — see [LICENSE](LICENSE).

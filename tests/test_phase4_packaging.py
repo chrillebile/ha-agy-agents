@@ -279,6 +279,28 @@ def test_dockerfile_and_workflows() -> None:
         assert "8120" in text
         assert "agy_agent_completed" in text
         assert "rest_command" in text
+        assert "agy_agents.webhook" in text
+
+    assert "SECURITY.md" in readme_text
+    assert "MIT" in readme_text
+
+    license_text = (REPO_ROOT / "LICENSE").read_text(encoding="utf-8")
+    assert "MIT License" in license_text
+    assert "Christian Bilevits" in license_text
+
+    security_text = (REPO_ROOT / "SECURITY.md").read_text(encoding="utf-8")
+    assert "8120" in security_text
+
+    import struct
+
+    def _png_size(path: Path) -> tuple[int, int]:
+        raw = path.read_bytes()
+        assert raw[:8] == b"\x89PNG\r\n\x1a\n", f"Not a valid PNG: {path}"
+        width, height = struct.unpack(">II", raw[16:24])
+        return width, height
+
+    assert _png_size(ADDON_DIR / "icon.png") == (256, 256)
+    assert _png_size(ADDON_DIR / "logo.png") == (500, 200)
 
 
 def test_main_log_level_env(monkeypatch: object) -> None:
