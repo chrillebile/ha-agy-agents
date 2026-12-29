@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/chrillebile/ha-agy-agents/compare/v0.2.0...v0.3.0) (2026-12-29)
+
+
+### Features
+
+* add per-agent opt-in Antigravity Remote Control ([#24](https://github.com/chrillebile/ha-agy-agents/issues/24)) ([ea1b9c6](https://github.com/chrillebile/ha-agy-agents/commit/ea1b9c6841e3cf63a0e1956f04a45076f3df8eb4))
+
 ## [0.2.0](https://github.com/chrillebile/ha-agy-agents/compare/v0.1.6...v0.2.0) (2026-12-29)
 
 
