@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/chrillebile/ha-agy-agents/compare/v0.1.6...v0.2.0) (2026-12-29)
+
+
+### Features
+
+* prepare public release and upgrade all 3 starter agents ([#21](https://github.com/chrillebile/ha-agy-agents/issues/21)) ([51a8378](https://github.com/chrillebile/ha-agy-agents/commit/51a83780af12e3f23f81f1c949b4aee17ae7a65b))
+
 ## [0.1.6](https://github.com/chrillebile/ha-agy-agents/compare/v0.1.5...v0.1.6) (2026-12-29)
 
 
