@@ -11,6 +11,7 @@ Configure these in **Settings → Add-ons → Antigravity Agents → Configurati
 | Option | Default | Range / Values | Description |
 | :--- | :--- | :--- | :--- |
 | `max_concurrent_runs` | `2` | `1–8` | Maximum number of `agy` subprocesses allowed to execute simultaneously. |
+| `max_remote_control_agents` | `3` | `0–10` | Maximum number of concurrent PTY-supervised Remote Control sessions (`0` disables Remote Control). |
 | `default_timeout_seconds` | `180` | `30–900` | Default per-run `--print-timeout` applied when an agent does not override it. |
 | `default_model` | `""` | optional string | Default model slug applied when an agent leaves its model blank (see `agy models`). |
 | `log_level` | `info` | `debug`, `info`, `warning`, `error` | Log verbosity for both `ha-agy-agents` and the internal `uvicorn` servers. |
@@ -244,9 +245,20 @@ Every agent attaches a fail-closed `PreToolUse` hook (`pre_tool_guard.py`) in `$
 
 ---
 
+## Per-Agent Antigravity Remote Control
+
+Any agent can optionally enable built-in **Antigravity Remote Control** (**Edit → General → Enable Antigravity Remote Control**) to steer that isolated agent from **antigravity.google.com** or **Antigravity Mobile**:
+
+- **Off by default:** Remote Control is disabled unless you explicitly enable it on an agent (and is automatically reset to disabled when cloning an agent so clones never spawn duplicate sessions).
+- **Auto-start & live controls:** Enabled agents with **Auto-start Remote Control on add-on boot** checked start automatically when signed in. Each enabled agent card shows a live status pill (`Starting…`, `Connected`, `Reconnecting`, `Error`, or `Stopped`), session hostname, a clickable **Open Remote** link (`https://antigravity.google.com/r/...`), **Copy Link**, and **Start / Restart / Stop** controls.
+- **How it runs safely:** The add-on supervises a PTY-managed `agy --remote-control` session per enabled agent inside that agent's isolated `HOME`, scrubbed `env`, `cwd`, `GEMINI.md`, MCP servers (including `hai-mcp` for `ha-admin`), skills, `--sandbox` (for `restricted` / `ha-readonly`), `--settings`, and fail-closed `PreToolUse` hook — with **zero** extra local HTTP ports. Remote Control management endpoints exist only on Ingress (`:8099`), never on Trigger API (`:8120`).
+- **Resource budget:** Each active Remote Control session keeps an `agy` process running (~150–300 MB RAM). Adjust `max_remote_control_agents` (default `3`, range `0–10`; `0` disables Remote Control globally) in add-on configuration.
+
+---
+
 ## Troubleshooting
 
 - **Auth shows "NOT SIGNED IN":** Reopen **System & Auth → Sign-In Terminal** and run `agy login --status` or `agy login --no-browser`.
 - **UniFi TLS certificate error:** Set `UNIFI_VERIFY_SSL=false` or mount/place your CA certificate under `/share` and set `UNIFI_CA_BUNDLE`.
 - **Duplicate alerts skipped:** Inspect **Test Bench & Run History** to see `DEDUPLICATED` records; adjust cooldown seconds or dedup keys per agent.
-- **Backups:** Hot backups exclude `*.pyc`, `agents/*/tmp/*`, and `agents/*/home/.gemini/antigravity-cli/brain/*` to keep snapshots small.
+- **Backups:** Hot backups exclude `*.pyc`, `agents/*/tmp/*`, `agents/*/home/.gemini/antigravity-cli/brain/*`, and `agents/*/remote_control.log` to keep snapshots small.

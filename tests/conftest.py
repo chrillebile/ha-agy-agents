@@ -22,6 +22,7 @@ if str(OPT_ROOT) not in sys.path:
 from app.dedup import DedupCache  # noqa: E402
 from app.ha_client import HAClient  # noqa: E402
 from app.ingress_api import create_ingress_app  # noqa: E402
+from app.remote_control import RemoteControlManager  # noqa: E402
 from app.runner import AgentRunner  # noqa: E402
 from app.store import AgentStore, AppConfig  # noqa: E402
 from app.trigger_api import create_trigger_app  # noqa: E402
@@ -185,9 +186,16 @@ def dual_servers(temp_env: AppConfig, mock_ha_server: dict[str, Any]) -> Any:
     dedup = DedupCache(store)
     ha_client = HAClient(cfg)
     runner = AgentRunner(cfg, store, ha_client)
+    rc_manager = RemoteControlManager(
+        cfg,
+        store,
+        auth_sync_lock=runner._auth_sync_lock,
+        backoff_base_seconds=0.1,
+    )
+    runner.set_remote_control_checker(rc_manager.is_running)
 
     ingress_srv = RunningUvicorn(
-        create_ingress_app(cfg, store, dedup, runner, ha_client),
+        create_ingress_app(cfg, store, dedup, runner, ha_client, remote_control=rc_manager),
         cfg.ingress_host,
         cfg.ingress_port,
         ws="wsproto",
@@ -203,6 +211,7 @@ def dual_servers(temp_env: AppConfig, mock_ha_server: dict[str, Any]) -> Any:
             "store": store,
             "dedup": dedup,
             "runner": runner,
+            "remote_control": rc_manager,
             "token": token,
             "ingress_url": ingress_srv.base_url,
             "trigger_url": trigger_srv.base_url,

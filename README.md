@@ -53,6 +53,7 @@ Every agent runs in its own `/data/agents/<id>/` directory with isolated `HOME`,
 3. **Configure Secrets (e.g., UniFi Security Agent):** Edit **Security Analyst (UniFi IPS) → Secrets** and set `UNIFI_HOST`, `UNIFI_API_KEY` (dedicated View-Only local account, API v11.1.65), optional `UNIFI_VERIFY_SSL=false` or `UNIFI_CA_BUNDLE`, and optional `VT_API_KEY`.
 4. **Verify in Test Bench:** Open **Test Bench & Run History**, load the sample UniFi IPS alert JSON, run the test, and inspect the structured verdict JSON.
 5. **Connect Home Assistant:** Relay UniFi Alarm Manager webhooks using the companion integration (`agy_agents.webhook`) or `rest_command` (full UniFi Alarm Manager and HA guide in [agy_agents/DOCS.md](agy_agents/DOCS.md)).
+6. **Optional — Per-Agent Remote Control:** Enable **Antigravity Remote Control** on any agent (off by default) in **Edit → General** to steer that isolated agent from `antigravity.google.com` or Antigravity Mobile. Uses a PTY-supervised `agy --remote-control` session with zero local ports and full `--sandbox`, `--settings`, and `PreToolUse` enforcement.
 
 ### Minimal Home Assistant YAML
 

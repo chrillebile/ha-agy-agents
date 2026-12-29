@@ -13,6 +13,7 @@ import uvicorn
 from app.dedup import DedupCache
 from app.ha_client import HAClient
 from app.ingress_api import create_ingress_app
+from app.remote_control import RemoteControlManager
 from app.runner import AgentRunner
 from app.store import AgentStore, AppConfig
 from app.trigger_api import create_trigger_app
@@ -48,7 +49,20 @@ def build_apps(config: AppConfig) -> tuple[AgentStore, AgentRunner, object, obje
     dedup = DedupCache(store)
     ha_client = HAClient(config)
     runner = AgentRunner(config=config, store=store, ha_client=ha_client)
-    ingress_app = create_ingress_app(config, store, dedup, runner, ha_client)
+    remote_control = RemoteControlManager(
+        config=config,
+        store=store,
+        auth_sync_lock=runner._auth_sync_lock,
+    )
+    runner.set_remote_control_checker(remote_control.is_running)
+    ingress_app = create_ingress_app(
+        config,
+        store,
+        dedup,
+        runner,
+        ha_client,
+        remote_control=remote_control,
+    )
     trigger_app = create_trigger_app(store, dedup, runner)
     return store, runner, ingress_app, trigger_app
 

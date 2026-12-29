@@ -44,6 +44,7 @@
     tbMode: "webhook",
     revealedToken: null,
     maskedToken: "••••••••",
+    rcPollTimer: null,
     stats: { total_runs: 0, deduplicated_runs: 0, error_runs: 0 },
   };
 
@@ -155,7 +156,55 @@
     }
   }
 
+  function isSafeRemoteUrl(url) {
+    return typeof url === "string" && url.startsWith("https://antigravity.google.com/r/");
+  }
+
+  function remoteControlBadgeMeta(rc) {
+    const st = String((rc && rc.status) || "disabled").toLowerCase();
+    switch (st) {
+      case "connected":
+        return { label: "Remote: Connected", cls: "badge-ok" };
+      case "starting":
+        return { label: "Remote: Starting…", cls: "badge-info" };
+      case "reconnecting":
+        return { label: "Remote: Reconnecting", cls: "badge-warn" };
+      case "error":
+        return { label: "Remote: Error", cls: "badge-danger" };
+      default:
+        return { label: "Remote: Stopped", cls: "" };
+    }
+  }
+
+  function stopRcPolling() {
+    if (state.rcPollTimer !== null) {
+      window.clearTimeout(state.rcPollTimer);
+      state.rcPollTimer = null;
+    }
+  }
+
+  function scheduleRcPollingIfNeeded() {
+    stopRcPolling();
+    const dashboardActive = $("#view-dashboard").classList.contains("is-active");
+    if (!dashboardActive) return;
+    const transitioning = state.agents.some((item) => {
+      const st = item.remote_control_status && item.remote_control_status.status;
+      return st === "starting" || st === "reconnecting";
+    });
+    if (transitioning) {
+      state.rcPollTimer = window.setTimeout(() => {
+        state.rcPollTimer = null;
+        if ($("#view-dashboard").classList.contains("is-active")) {
+          loadDashboard();
+        }
+      }, 1500);
+    }
+  }
+
   function switchView(viewName) {
+    if (viewName !== "dashboard") {
+      stopRcPolling();
+    }
     $$(".nav-btn").forEach((btn) => {
       btn.classList.toggle("is-active", btn.dataset.view === viewName);
     });
@@ -210,6 +259,7 @@
       }
       renderAgentCards();
       populateAgentSelects();
+      scheduleRcPollingIfNeeded();
     } catch (err) {
       toast(`Failed to load dashboard: ${err.message}`, "error");
     }
@@ -225,6 +275,17 @@
       .map((item) => {
         const cfg = item.config;
         const lr = item.last_run;
+        const rc =
+          item.remote_control_status ||
+          (cfg.remote_control && cfg.remote_control.enabled
+            ? {
+                agent_id: cfg.id,
+                enabled: true,
+                auto_start: cfg.remote_control.auto_start !== false,
+                running: false,
+                status: "stopped",
+              }
+            : null);
         const toolsHtml = (cfg.tools || [])
           .map((t) => `<span class="badge">${esc(t)}</span>`)
           .join("");
@@ -233,6 +294,40 @@
           : "No runs yet";
         const modelLabel = cfg.model || "default model";
         const effortLabel = cfg.effort ? ` · ${cfg.effort}` : "";
+        let rcBadgeHtml = "";
+        let rcStripHtml = "";
+        if (rc && rc.enabled) {
+          const meta = remoteControlBadgeMeta(rc);
+          rcBadgeHtml = `<span class="badge ${meta.cls}">${esc(meta.label)}</span>`;
+          const idText = rc.hostname
+            ? `Host: <code>${esc(rc.hostname)}</code>`
+            : rc.instance_id
+              ? `Instance: <code>${esc(rc.instance_id.slice(0, 12))}</code>`
+              : rc.running
+                ? "Connecting to Remote Control…"
+                : "Session stopped";
+          const errHtml = rc.last_error ? `<span class="rc-error">${esc(rc.last_error)}</span>` : "";
+          const safeUrl = isSafeRemoteUrl(rc.url) ? rc.url : "";
+          const linkBtns = safeUrl
+            ? `<a class="btn btn-primary btn-xs" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer" data-rc-link>Open Remote</a>
+               <button type="button" class="btn btn-ghost btn-xs" data-act="rc-copy" data-url="${esc(safeUrl)}">Copy Link</button>`
+            : "";
+          const ctrlBtns = rc.running
+            ? `<button type="button" class="btn btn-secondary btn-xs" data-act="rc-restart" data-id="${esc(cfg.id)}">Restart</button>
+               <button type="button" class="btn btn-secondary btn-xs" data-act="rc-stop" data-id="${esc(cfg.id)}">Stop</button>`
+            : cfg.enabled
+              ? `<button type="button" class="btn btn-secondary btn-xs" data-act="rc-start" data-id="${esc(cfg.id)}">Start Remote</button>`
+              : "";
+          rcStripHtml = `
+            <div class="rc-strip" data-rc-status="${esc(rc.status)}">
+              <div class="rc-meta">
+                <span>${idText}</span>
+                ${errHtml}
+              </div>
+              <div class="rc-actions">${linkBtns}${ctrlBtns}</div>
+            </div>
+          `;
+        }
         return `
           <article class="agent-card ${cfg.enabled ? "" : "is-disabled"}" data-agent-id="${esc(cfg.id)}">
             <div class="agent-card-head">
@@ -246,9 +341,11 @@
             <div class="pill-row">
               <span class="badge">${esc(modelLabel + effortLabel)}</span>
               ${cfg.enabled ? "" : '<span class="badge badge-warn">Disabled</span>'}
+              ${rcBadgeHtml}
               ${cfg.dedup && cfg.dedup.enabled ? `<span class="badge">Dedup ${esc(cfg.dedup.cooldown_seconds)}s</span>` : ""}
               ${toolsHtml}
             </div>
+            ${rcStripHtml}
             <div class="agent-meta">
               <span>${lastRunHtml}</span>
               <span>${esc(item.secret_keys.length)} secret(s)</span>
@@ -295,6 +392,17 @@
     const tier = $("#f-tier").value;
     $("#tier-callout").textContent = TIER_INFO[tier] || "";
     $("#wrap-dangerous-ha").classList.toggle("is-hidden", tier !== "ha-admin");
+  }
+
+  function updateRemoteControlCallout() {
+    const enabled = $("#f-rc-enabled").checked;
+    $("#wrap-rc-autostart").classList.toggle("is-hidden", !enabled);
+    const callout = $("#rc-callout");
+    callout.classList.toggle("is-hidden", !enabled);
+    if (enabled) {
+      callout.textContent =
+        "Runs an isolated PTY-managed `agy --remote-control` session with zero local HTTP ports. Honors this agent's trust tier (--sandbox for non-admin), --settings, GEMINI.md, MCP config, skills, and PreToolUse guard. Uses ~150–300 MB RAM per active session.";
+    }
   }
 
   function renderNotifyCheckboxes(selectedTargets) {
@@ -362,6 +470,10 @@
     $("#f-enabled").checked = cfg.enabled !== false;
     $("#f-ephemeral").checked = cfg.ephemeral !== false;
     $("#f-dangerous-ha").checked = Boolean(cfg.allow_dangerous_ha);
+    const rcCfg = cfg.remote_control || {};
+    $("#f-rc-enabled").checked = Boolean(rcCfg.enabled);
+    $("#f-rc-autostart").checked = rcCfg.auto_start !== false;
+    updateRemoteControlCallout();
 
     const knownSlugs = new Set(state.models.map((m) => m.slug));
     if (knownSlugs.has(cfg.model || "")) {
@@ -514,6 +626,10 @@
         },
         webhook_enabled: $("#f-webhook-enabled").checked,
         allow_dangerous_ha: $("#f-dangerous-ha").checked,
+        remote_control: {
+          enabled: $("#f-rc-enabled").checked,
+          auto_start: $("#f-rc-autostart").checked,
+        },
       },
       prompt: $("#f-prompt").value,
       mcp_config: mcpConfig,
@@ -784,6 +900,9 @@
       $("#sys-auth-detail").textContent = auth.detail || "—";
       $("#sys-token-file").textContent = auth.token_file_present ? "Present (/data/.auth)" : "Not created yet";
       $("#sys-concurrency").textContent = String(data.max_concurrent_runs || 2);
+      const rcActive = data.active_remote_control_count ?? 0;
+      const rcMax = data.max_remote_control_agents ?? 3;
+      $("#sys-rc-summary").textContent = `${rcActive} / ${rcMax} active`;
       $("#sys-trigger-port").textContent = String(data.trigger_port || 8120);
       state.maskedToken = data.bearer_token_masked || "••••••••";
       state.revealedToken = null;
@@ -864,6 +983,7 @@
     );
 
     $("#f-tier").addEventListener("change", updateTierCallout);
+    $("#f-rc-enabled").addEventListener("change", updateRemoteControlCallout);
 
     $("#btn-apply-template").addEventListener("click", () => {
       const tplId = $("#template-select").value;
@@ -961,6 +1081,24 @@
           $("#dlg-snippets").showModal();
         } catch (err) {
           toast(`Failed to fetch snippets: ${err.message}`, "error");
+        }
+      } else if (act === "rc-copy") {
+        const url = btn.dataset.url || "";
+        if (isSafeRemoteUrl(url)) {
+          copyText(url);
+        }
+      } else if (act === "rc-start" || act === "rc-stop" || act === "rc-restart") {
+        const op = act.slice(3);
+        btn.disabled = true;
+        try {
+          await api(`./api/agents/${encodeURIComponent(id)}/remote-control/${op}`, {
+            method: "POST",
+          });
+          toast(`Remote Control ${op} requested for '${id}'.`, "ok");
+          await loadDashboard();
+        } catch (err) {
+          toast(`Remote Control ${op} failed: ${err.message}`, "error");
+          btn.disabled = false;
         }
       }
     });

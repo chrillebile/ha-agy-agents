@@ -38,3 +38,7 @@ Include as much detail as possible (affected version, trust tier, reproduction s
 - **Prompt-Injection Guardrails:**
   - Incoming webhook payloads are sanitized, size-capped, and wrapped inside `<untrusted_webhook_data>` delimiters.
   - `pre_tool_guard.py` always exits `0` and emits an explicit JSON `deny` decision on any parse or runtime error (fail-closed behavior for Antigravity hooks).
+- **Opt-In Per-Agent Remote Control:**
+  - Disabled by default on every agent and reset to disabled when cloning an agent.
+  - Managed exclusively via the Ingress-only API (`:8099`) and never exposed or controllable from the Trigger API (`:8120`).
+  - Runs as a PTY-supervised `agy --remote-control` session (zero extra local HTTP ports) honoring each agent's isolated `HOME`, scrubbed `env`, `--sandbox` (for non-admin tiers), `--settings`, and fail-closed `PreToolUse` hook, capped by `max_remote_control_agents` (default `3`, `0` disables).

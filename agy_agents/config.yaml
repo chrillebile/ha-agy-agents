@@ -37,13 +37,16 @@ backup_exclude:
   - "*.pyc"
   - "agents/*/tmp/*"
   - "agents/*/home/.gemini/antigravity-cli/brain/*"
+  - "agents/*/remote_control.log"
 options:
   max_concurrent_runs: 2
+  max_remote_control_agents: 3
   default_timeout_seconds: 180
   default_model: ""
   log_level: info
 schema:
   max_concurrent_runs: "int(1,8)"
+  max_remote_control_agents: "int(0,10)"
   default_timeout_seconds: "int(30,900)"
   default_model: str?
   log_level: "list(debug|info|warning|error)"

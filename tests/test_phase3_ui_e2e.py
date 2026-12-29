@@ -144,6 +144,40 @@ def test_ingress_ui_full_e2e_flow(dual_servers: dict[str, Any]) -> None:
         new_token = page.locator("#sys-bearer-display").inner_text()
         assert new_token.startswith("agy_") and new_token != old_token
 
+        # 7. Per-agent opt-in Remote Control: enable -> Connected -> Open Remote -> Stop -> Disable
+        page.locator(".nav-btn[data-view='dashboard']").click()
+        page.wait_for_selector("#view-dashboard.is-active")
+        page.locator(".agent-card[data-agent-id='ha-admin'] button[data-act='edit']").click()
+        page.wait_for_selector("#view-editor.is-active")
+        page.check("#f-rc-enabled")
+        page.wait_for_selector("#rc-callout:not(.is-hidden)")
+        page.locator("#btn-editor-save").click()
+        page.wait_for_selector(
+            ".agent-card[data-agent-id='ha-admin'] .rc-strip[data-rc-status='connected']",
+            timeout=10000,
+        )
+        rc_link = page.locator(".agent-card[data-agent-id='ha-admin'] a[data-rc-link]")
+        assert rc_link.is_visible()
+        href = rc_link.get_attribute("href") or ""
+        assert href.startswith("https://antigravity.google.com/r/")
+
+        page.locator(".agent-card[data-agent-id='ha-admin'] button[data-act='rc-stop']").click()
+        page.wait_for_selector(
+            ".agent-card[data-agent-id='ha-admin'] .rc-strip[data-rc-status='stopped']",
+            timeout=10000,
+        )
+
+        # Disable again so state stays clean
+        page.locator(".agent-card[data-agent-id='ha-admin'] button[data-act='edit']").click()
+        page.wait_for_selector("#view-editor.is-active")
+        page.uncheck("#f-rc-enabled")
+        page.locator("#btn-editor-save").click()
+        page.wait_for_selector(
+            ".agent-card[data-agent-id='ha-admin'] .rc-strip",
+            state="detached",
+            timeout=10000,
+        )
+
         browser.close()
 
     assert console_errors == [], f"Console errors: {console_errors}"

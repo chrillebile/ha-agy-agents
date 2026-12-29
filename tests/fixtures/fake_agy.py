@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import sys
 import time
+import uuid
 from pathlib import Path
 
 
@@ -28,6 +30,107 @@ def _parse_flag(args: list[str], name: str) -> str | None:
         if arg.startswith(prefix):
             return arg[len(prefix) :]
     return None
+
+
+def _run_remote_control(args: list[str]) -> int:
+    log_path = _parse_flag(args, "--log-file")
+    settings_path = _parse_flag(args, "--settings")
+    agent_id = os.environ.get("AGY_AGENT_ID", "unknown")
+    home = os.environ.get("HOME", "")
+
+    has_ctty = False
+    try:
+        with open("/dev/tty", "rb"):
+            has_ctty = True
+    except OSError:
+        has_ctty = False
+
+    settings_obj = None
+    if settings_path and Path(settings_path).is_file():
+        settings_obj = json.loads(Path(settings_path).read_text(encoding="utf-8"))
+
+    _record_trace(
+        {
+            "mode": "remote-control",
+            "argv": args,
+            "cwd": os.getcwd(),
+            "env": dict(os.environ),
+            "settings": settings_obj,
+            "has_ctty": has_ctty,
+            "isatty": sys.stdin.isatty(),
+            "ts": time.time(),
+        }
+    )
+
+    def _emit_log(line: str) -> None:
+        if not log_path:
+            return
+        with open(log_path, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+            fh.flush()
+
+    if os.environ.get("FAKE_AGY_RC_FAIL_AUTH") == "1":
+        msg = (
+            "E1229 13:59:19.069485 14 errorreport.go:271] "
+            "error getting token source: You are not logged into Antigravity."
+        )
+        _emit_log(msg)
+        print(msg, file=sys.stderr, flush=True)
+        return 1
+
+    instance_id = os.environ.get("FAKE_AGY_RC_INSTANCE_ID", "").strip() or str(
+        uuid.uuid5(uuid.NAMESPACE_DNS, f"rc-{agent_id}")
+    )
+    hostname = f"ha-addon-{agent_id}-falcon"
+
+    _emit_log(
+        "I1229 13:59:29.181401 187 server.go:12734] "
+        "[RemoteControl] No validated signed-in account, staying disconnected"
+    )
+    time.sleep(0.05)
+    _emit_log(
+        "I1229 13:59:29.227794 286 server_oauth.go:408] "
+        "OAuth: authenticated successfully as test@example.com"
+    )
+    _emit_log(
+        f"I1229 13:59:30.487172 469 remote_control_v2.go:2676] "
+        f"[remote-control-{instance_id}-v2] Starting V2 remote control connection to: "
+        f"https://jetski-webchannel.googleapis.com:443"
+    )
+    _emit_log(
+        f"I1229 13:59:30.646427 469 remote_control_v2.go:2992] "
+        f"[remote-control-{instance_id}-v2] Connection status: Connected"
+    )
+    print(
+        f"Remote control on for this session. Hostname: {hostname}\n"
+        f"Open https://antigravity.google.com/r/{instance_id}?p=c%2Fconv-rc-1 "
+        f"on another device to continue this conversation.\n",
+        flush=True,
+    )
+
+    if os.environ.get("FAKE_AGY_REFRESH_UNIFIED_TOKEN") and home:
+        tok_path = Path(home) / ".gemini" / "antigravity-cli" / "antigravity-oauth-token-unified"
+        tok_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_tok = tok_path.parent / ".token-unified.refresh.tmp"
+        tmp_tok.write_text(os.environ["FAKE_AGY_REFRESH_UNIFIED_TOKEN"], encoding="utf-8")
+        os.replace(tmp_tok, tok_path)
+
+    stop_flag = {"stop": False}
+
+    def _handle_term(_signum: int, _frame: object) -> None:
+        stop_flag["stop"] = True
+
+    signal.signal(signal.SIGTERM, _handle_term)
+    signal.signal(signal.SIGINT, _handle_term)
+
+    while not stop_flag["stop"]:
+        time.sleep(0.05)
+
+    _emit_log(
+        f"I1229 13:59:39.179313 469 remote_control_v2.go:3014] "
+        f"[remote-control-{instance_id}-v2] Connection loop exited: context canceled"
+    )
+    return 0
 
 
 def main() -> int:
@@ -84,6 +187,9 @@ def main() -> int:
         }
         print(json.dumps(payload))
         return 0
+
+    if "--remote-control" in args and "-p" not in args and "--print" not in args:
+        return _run_remote_control(args)
 
     settings_path = _parse_flag(args, "--settings")
     schema_path = _parse_flag(args, "--json-schema")
